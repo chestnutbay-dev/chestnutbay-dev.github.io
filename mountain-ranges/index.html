@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v3</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v4</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="banner"></div>
@@ -84,7 +84,7 @@
     <button id="zoomIn" aria-label="Zoom in">+</button>
     <button id="zoomOut" aria-label="Zoom out">−</button>
     <button id="followBtn" class="on" aria-label="Center on me">◎</button>
-    <button id="northBtn" aria-label="North up toggle">N↑</button>
+    <button id="northBtn" aria-label="Map orientation toggle" style="width:auto;padding:0 10px;font-size:13px;">Phone↑</button>
   </div>
   <div id="attrib">© OpenStreetMap contributors</div>
 </div>
@@ -222,7 +222,7 @@ try {
   var heading = null, headingAcc = 0, headingSmooth = null;
   var center = { lat: 33.3153, lon: -112.0585 }, zoom = 9, follow = true;
   var selected = null;
-  var headingUp = true;
+  var headingUp = localStorage.getItem("mr-heading-up") !== "0";
   var coneList = [];
 
   // ---------- compass ----------
@@ -372,13 +372,13 @@ try {
       while (p.x - c.x < -world / 2) p.x += world;
       return { x: (p.x - c.x) * scaleF + s.w / 2, y: (p.y - c.y) * scaleF + s.h / 2 };
     }
-    var me0 = myPos(), mp0 = toPx0(me0.lat, me0.lon);
-    // Heading-up: rotate the whole map around my position so the
-    // direction the phone points is straight up, not north.
+    // Heading-up: rotate the whole map around screen center so the
+    // direction the phone points is straight up, not north. Panning
+    // and turning both track around the same center point.
     var rot = (headingUp && headingSmooth != null) ? -headingSmooth * Math.PI / 180 : 0;
-    lastRot = rot; lastMp = mp0;
+    lastRot = rot; lastMp = { x: s.w / 2, y: s.h / 2 };
     ctx.save();
-    ctx.translate(mp0.x, mp0.y); ctx.rotate(rot); ctx.translate(-mp0.x, -mp0.y);
+    ctx.translate(s.w / 2, s.h / 2); ctx.rotate(rot); ctx.translate(-s.w / 2, -s.h / 2);
     for (var tx = x0; tx <= x1; tx++) {
       for (var ty = y0; ty <= y1; ty++) {
         if (ty < 0 || ty >= n) continue;
@@ -443,6 +443,10 @@ try {
       }
       markerPx.push({ x: p.x, y: p.y, range: r });
     });
+    // me (inside rotated space; pivot is screen center)
+    ctx.fillStyle = "#1565c0";
+    ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
     ctx.restore();
     // north indicator (rotates with heading-up map)
     if (headingSmooth != null) {
@@ -457,10 +461,6 @@ try {
       ctx.textAlign = "center";
       ctx.fillText("N", nx + 20 * Math.sin(na), ny - 20 * Math.cos(na) + 4);
     }
-    // me
-    ctx.fillStyle = "#1565c0";
-    ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
   }
   var pointers = {}, downAt = null;
   mapCanvas.addEventListener("pointerdown", function (e) {
@@ -517,11 +517,17 @@ try {
     if (on && gps) { center = { lat: gps.lat, lon: gps.lon }; drawMap(); }
   }
   $("followBtn").addEventListener("click", function () { setFollow(!follow); });
+  function syncNorthBtn() {
+    $("northBtn").textContent = headingUp ? "Phone↑" : "North↑";
+    $("northBtn").classList.toggle("on", headingUp);
+  }
   $("northBtn").addEventListener("click", function () {
     headingUp = !headingUp;
-    $("northBtn").classList.toggle("on", !headingUp);
+    localStorage.setItem("mr-heading-up", headingUp ? "1" : "0");
+    syncNorthBtn();
     drawMap();
   });
+  syncNorthBtn();
   $("zoomIn").addEventListener("click", function () { zoom = Math.min(17, zoom + 1); drawMap(); });
   $("zoomOut").addEventListener("click", function () { zoom = Math.max(3, zoom - 1); drawMap(); });
 
