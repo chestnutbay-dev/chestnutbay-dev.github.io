@@ -18,18 +18,18 @@
     touch-action: none; -webkit-user-select: none; user-select: none;
     -webkit-touch-callout: none; overflow: hidden;
   }
-  header { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 14px 6px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; padding: 5px 14px 3px; }
   header .title { font-size: 19px; font-weight: 700; }
   header .title .ver { font-size: 12px; font-weight: 400; color: #9aa0a6; }
   header .status { font-size: 12px; color: #9aa0a6; text-align: right; }
-  #compassWrap { position: relative; height: 46px; background: #1f2124; overflow: hidden; flex: 0 0 auto; }
+  #compassWrap { position: relative; height: 40px; background: #1f2124; overflow: hidden; flex: 0 0 auto; }
   #compassTape { position: absolute; top: 0; left: 0; height: 100%; will-change: transform; }
   #compassNeedle { position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #e53935; z-index: 2; }
   #headingReadout {
     position: absolute; right: 10px; top: 50%; transform: translateY(-50%); z-index: 3;
     background: rgba(16,18,20,.85); padding: 3px 9px; border-radius: 8px; font-weight: 800; font-size: 16px;
   }
-  #mapWrap { position: relative; flex: 1 1 40%; min-height: 170px; background: #e8e4d8; }
+  #mapWrap { position: relative; flex: 1 1 75%; min-height: 300px; background: #e8e4d8; }
   #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .mapBtns { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 8px; }
   .mapBtns button {
@@ -43,9 +43,9 @@
   #listHead .lbl { font-size: 13px; color: #9aa0a6; }
   #areaBtn, #calBtn { padding: 8px 14px; border-radius: 9px; border: 1px solid #3c4043;
     background: #1f2124; color: #e8eaed; font-size: 14px; font-weight: 700; }
-  #rangeList { flex: 1 1 auto; overflow-y: auto; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); touch-action: pan-y; }
+  #rangeList { flex: 0 1 18%; min-height: 64px; overflow-y: auto; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); touch-action: pan-y; }
   .rangeRow { display: flex; justify-content: space-between; align-items: center; gap: 10px;
-    padding: 11px 2px; border-bottom: 1px solid #2a2c2f; }
+    padding: 8px 2px; border-bottom: 1px solid #2a2c2f; }
   .rangeRow .nm { font-weight: 700; font-size: 16px; }
   .rangeRow .meta { font-size: 13px; color: #9aa0a6; white-space: nowrap; text-align: right; }
   .rangeRow .off { color: #fdd663; font-weight: 700; }
@@ -69,12 +69,12 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v2</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v3</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="banner"></div>
 <div id="compassWrap">
-  <canvas id="compassTape" height="46"></canvas>
+  <canvas id="compassTape" height="40"></canvas>
   <div id="compassNeedle"></div>
   <div id="headingReadout">—</div>
 </div>
@@ -94,11 +94,17 @@
 </div>
 <div id="rangeList"></div>
 
-<div class="overlay" id="detailOverlay">
+<div class="overlay" id="detailOverlay" style="padding:0;">
+  <div id="detailMapWrap" style="position:relative;flex:0 0 35%;background:#e8e4d8;">
+    <canvas id="detailMap" style="position:absolute;inset:0;width:100%;height:100%;display:block;"></canvas>
+    <div style="position:absolute;right:6px;bottom:4px;font-size:10px;color:#5f6368;background:rgba(255,255,255,.7);padding:1px 5px;border-radius:4px;">© OpenStreetMap contributors</div>
+  </div>
+  <div style="padding:14px 18px 0;overflow-y:auto;flex:1 1 auto;">
   <h2 id="detailName"></h2>
   <div class="sub" id="detailSub"></div>
   <div class="desc" id="detailDesc"></div>
-  <div class="closeRow">
+  </div>
+  <div class="closeRow" style="padding:10px 18px calc(14px + env(safe-area-inset-bottom));margin-top:0;">
     <button id="detailWiki">Wikipedia</button>
     <button id="detailClose">Close</button>
   </div>
@@ -184,10 +190,7 @@ var MR = (function () {
         out.push({ range: r, distMi: dist, bearing: brg, offset: off });
       }
     });
-    out.sort(function (a, b) {
-      var d = Math.abs(a.offset) - Math.abs(b.offset);
-      return d !== 0 ? d : a.distMi - b.distMi;
-    });
+    out.sort(function (a, b) { return a.distMi - b.distMi; });
     return out;
   }
   return { haversineMi: haversineMi, bearingDeg: bearingDeg, angleDiff: angleDiff,
@@ -211,7 +214,7 @@ try {
 <script>
 (function () {
   "use strict";
-  var CONE_HALF = 45, MAX_MI = 120;
+  var CONE_HALF = 10, MAX_MI = 120;
   var $ = function (id) { return document.getElementById(id); };
   var statusEl = $("status"), bannerEl = $("banner");
 
@@ -229,7 +232,7 @@ try {
     var w = $("compassWrap").clientWidth;
     tape.width = w * 2; tape.style.width = (w * 2) + "px";
     var ctx = tapeCtx;
-    ctx.clearRect(0, 0, tape.width, 46);
+    ctx.clearRect(0, 0, tape.width, 40);
     ctx.fillStyle = "#9aa0a6"; ctx.font = "bold 15px system-ui";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     var labels = {0:"N",45:"NE",90:"E",135:"SE",180:"S",225:"SW",270:"W",315:"NW"};
@@ -241,7 +244,7 @@ try {
           ctx.fillText(labels[deg], x, 16);
         }
         ctx.fillStyle = "#5f6368";
-        ctx.fillRect(x - 1, 30, 2, deg % 45 === 0 ? 12 : 7);
+        ctx.fillRect(x - 1, 26, 2, deg % 45 === 0 ? 11 : 6);
       }
     }
     positionTape();
@@ -426,12 +429,17 @@ try {
       ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
       if (hot || isSel) {
+        // Counter-rotate label so text stays upright/readable
+        // whatever the map orientation.
+        ctx.save();
+        ctx.translate(p.x, p.y - 16); ctx.rotate(-rot);
         ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
-        ctx.fillStyle = "rgba(255,255,255,.75)";
+        ctx.fillStyle = "rgba(255,255,255,.78)";
         var tw = ctx.measureText(r.name).width;
-        ctx.fillRect(p.x - tw / 2 - 3, p.y - 27, tw + 6, 14);
+        ctx.fillRect(-tw / 2 - 3, -11, tw + 6, 14);
         ctx.fillStyle = "#3e2723";
-        ctx.fillText(r.name, p.x, p.y - 16);
+        ctx.fillText(r.name, 0, 0);
+        ctx.restore();
       }
       markerPx.push({ x: p.x, y: p.y, range: r });
     });
@@ -534,7 +542,7 @@ try {
       return;
     }
     if (!coneList.length) {
-      $("listLbl").textContent = "No named ranges that way within " + MAX_MI + " mi. Nearest any direction:";
+      $("listLbl").textContent = "Nothing within 10° that way. Nearest any direction:";
       var near = RANGES.map(function (r) {
         return { range: r, distMi: MR.haversineMi(me.lat, me.lon, r.lat, r.lon),
           bearing: MR.bearingDeg(me.lat, me.lon, r.lat, r.lon) };
@@ -542,7 +550,7 @@ try {
       near.forEach(function (e) { list.appendChild(rowEl(e, false)); });
       return;
     }
-    $("listLbl").textContent = "Ranges in the direction you're facing:";
+    $("listLbl").textContent = "Within 10° of heading, closest first:";
     coneList.slice(0, 30).forEach(function (e) { list.appendChild(rowEl(e, true)); });
   }
   function rowEl(e, showOffset) {
@@ -566,6 +574,66 @@ try {
   }
 
   // ---------- detail ----------
+
+  function drawDetailMap(r) {
+    var c = $("detailMap"), ctx = c.getContext("2d");
+    var s = fitCanvas(c);
+    ctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
+    ctx.fillStyle = "#e8e4d8"; ctx.fillRect(0, 0, s.w, s.h);
+    var me = myPos();
+    var midLat = (me.lat + r.lat) / 2, midLon = (me.lon + r.lon) / 2;
+    var dist = MR.haversineMi(me.lat, me.lon, r.lat, r.lon);
+    // zoom so both points fit with margin
+    var z = 12;
+    while (z > 4) {
+      var a = MR.latLonToWorld(me.lat, me.lon, z);
+      var b = MR.latLonToWorld(r.lat, r.lon, z);
+      if (Math.abs(a.x - b.x) < s.w * 0.72 && Math.abs(a.y - b.y) < s.h * 0.72) break;
+      z--;
+    }
+    if (dist < 3) z = 12;
+    var ctr = MR.latLonToWorld(midLat, midLon, z);
+    var x0 = Math.floor((ctr.x - s.w / 2) / 256), x1 = Math.floor((ctr.x + s.w / 2) / 256);
+    var y0 = Math.floor((ctr.y - s.h / 2) / 256), y1 = Math.floor((ctr.y + s.h / 2) / 256);
+    var n = Math.pow(2, z);
+    for (var tx = x0; tx <= x1; tx++) {
+      for (var ty = y0; ty <= y1; ty++) {
+        if (ty < 0 || ty >= n) continue;
+        var img = tileImg(z, ((tx % n) + n) % n, ty);
+        var px = tx * 256 - ctr.x + s.w / 2, py = ty * 256 - ctr.y + s.h / 2;
+        if (img.complete && img.naturalWidth) ctx.drawImage(img, px, py, 257, 257);
+        else if (img.addEventListener) img.addEventListener("load", function () {
+          if (selected === r) drawDetailMap(r);
+        }, { once: true });
+      }
+    }
+    function toPx(lat, lon) {
+      var p = MR.latLonToWorld(lat, lon, z);
+      return { x: p.x - ctr.x + s.w / 2, y: p.y - ctr.y + s.h / 2 };
+    }
+    var mp = toPx(me.lat, me.lon), rp = toPx(r.lat, r.lon);
+    ctx.strokeStyle = "#1565c0"; ctx.lineWidth = 2.5; ctx.setLineDash([7, 6]);
+    ctx.beginPath(); ctx.moveTo(mp.x, mp.y); ctx.lineTo(rp.x, rp.y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#1565c0";
+    ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = "#c62828";
+    ctx.beginPath();
+    ctx.moveTo(rp.x, rp.y - 15); ctx.lineTo(rp.x + 13, rp.y + 9); ctx.lineTo(rp.x - 13, rp.y + 9);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.font = "bold 13px system-ui"; ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,255,255,.85)";
+    var tw = ctx.measureText(r.name).width;
+    ctx.fillRect(rp.x - tw / 2 - 4, rp.y - 36, tw + 8, 17);
+    ctx.fillStyle = "#3e2723";
+    ctx.fillText(r.name, rp.x, rp.y - 23);
+    ctx.fillStyle = "rgba(255,255,255,.85)";
+    ctx.fillRect(mp.x - 22, mp.y + 11, 44, 16);
+    ctx.fillStyle = "#1565c0";
+    ctx.fillText("You", mp.x, mp.y + 24);
+  }
   function openDetail(r) {
     selected = r;
     var me = myPos();
@@ -591,6 +659,7 @@ try {
       }).catch(function () {});
     }
     $("detailOverlay").classList.add("show");
+    requestAnimationFrame(function () { drawDetailMap(r); });
     drawMap();
   }
   $("detailClose").addEventListener("click", function () {
@@ -827,7 +896,6 @@ try {
   }
   if (typeof DeviceOrientationEvent !== "undefined" &&
       typeof DeviceOrientationEvent.requestPermission === "function") {
-    // iOS 13+: needs a tap to grant motion permission.
     var btn = document.createElement("button");
     btn.textContent = "🧭 Enable compass";
     btn.style.cssText = "position:fixed;left:50%;top:120px;transform:translateX(-50%);" +
