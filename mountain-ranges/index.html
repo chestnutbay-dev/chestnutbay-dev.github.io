@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v16</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v17</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -11039,12 +11039,28 @@ try {
       return;
     }
     if (!coneList.length) {
-      $("listLbl").textContent = "Nothing within 10° that way. Nearest any direction:";
-      var near = RANGES.map(function (r) {
+      var nearAll = RANGES.map(function (r) {
         return { range: r, distMi: MR.haversineMi(me.lat, me.lon, r.lat, r.lon),
           bearing: MR.bearingDeg(me.lat, me.lon, r.lat, r.lon) };
-      }).sort(function (a, b) { return a.distMi - b.distMi; }).slice(0, 5);
-      near.forEach(function (e) { list.appendChild(rowEl(e, false)); });
+      }).sort(function (a, b) { return a.distMi - b.distMi; });
+      var near = nearAll.filter(function (e) { return e.distMi <= MAX_MI; })
+        .slice(0, 5);
+      if (near.length) {
+        $("listLbl").textContent = "Nothing within 10° that way. Nearest any direction:";
+        near.forEach(function (e) { list.appendChild(rowEl(e, false)); });
+      } else if (nearAll.length) {
+        // Nothing anywhere near (e.g. flat Florida): a list of
+        // ranges 500+ mi away reads as if they were local. Say
+        // plainly there are none within reach, name only the
+        // nearest known, and point at Update Data.
+        $("listLbl").textContent = "Nothing within 10° that way, and no " +
+          "ranges within " + MAX_MI + " mi. Nearest known is below — " +
+          "tap ⬇ Update Data to check this area:";
+        list.appendChild(rowEl(nearAll[0], false));
+      } else {
+        $("listLbl").textContent = "No ranges known here yet — " +
+          "tap ⬇ Update Data to download this area.";
+      }
       return;
     }
     $("listLbl").textContent = "Within 10° of heading, closest first:";
@@ -11439,11 +11455,11 @@ try {
       // areas overlay is open (banner sits under it), so closing
       // the overlay mid-download reveals steady progress, and
       // heading/status updates can't wipe it.
-      var isCache = /^(Downloading|Got |Done:|Download failed)/.test(msg);
+      var isCache = /^(Downloading|Got |Update |Download failed)/.test(msg);
       if (isCache || !$("areaOverlay").classList.contains("show")) {
         if (bannerClearTimer) { clearTimeout(bannerClearTimer); bannerClearTimer = null; }
         setBanner("cache", msg);
-        if (/^Done:|^Download failed|^Deleted\./.test(msg))
+        if (/^Update |^Download failed|^Deleted\./.test(msg))
           bannerClearTimer = setTimeout(function () {
             bannerClearTimer = null;
             setBanner("cache", ""); // falls back to warn/coverage, no bump
@@ -11494,6 +11510,46 @@ try {
     return urls;
   }
   var areaDownloading = false;
+  // Plain completion wording for Update Data. "None found" and
+  // "couldn't download" are different things and must read that
+  // way; never claim offline success for a part that failed
+  // (Bob's Dec 26 Florida screenshot: "Done: 0 ranges, 0
+  // repeaters... (repeaters couldn't download). This area now
+  // works offline.").
+  function updateDoneMessage(o) {
+    var parts = [], failed = false;
+    if (o.rangesFound == null) { parts.push("ranges couldn't download"); failed = true; }
+    else if (o.rangesFound === 0)
+      parts.push("no mountain ranges found within " + MAX_MI +
+        " mi — none listed near here");
+    else if (o.freshRanges > 0)
+      parts.push(o.freshRanges + " new range" + (o.freshRanges === 1 ? "" : "s"));
+    else parts.push("ranges already up to date");
+    if (!o.repsOk) {
+      parts.push(o.repsWeb
+        ? "ham repeaters can't download in the browser version " +
+          "(the repeater list blocks browser downloads)"
+        : "ham repeaters couldn't download");
+      failed = true;
+    }
+    else if (o.repsMatched === 0)
+      parts.push("no ham repeaters listed within " + MAX_MI + " mi");
+    else if (o.freshReps > 0)
+      parts.push(o.freshReps + " ham repeater" + (o.freshReps === 1 ? "" : "s"));
+    else parts.push("ham repeaters already up to date");
+    parts.push(o.tiles + " map tile" + (o.tiles === 1 ? "" : "s") +
+      (o.tilesFailed ? " (" + o.tilesFailed + " tiles failed)" : ""));
+    if (o.tilesFailed) failed = true;
+    var tail;
+    if (o.tiles > 0 && !failed) tail = "This area now works offline.";
+    else if (o.tiles > 0)
+      tail = "Map tiles are saved for offline use; tap ⬇ Update " +
+        "Data to retry the rest.";
+    else tail = "Map tiles didn't download — tap ⬇ Update Data " +
+      "to try again with signal.";
+    return (failed ? "Update partly done: " : "Update done: ") +
+      parts.join(", ") + ". " + tail;
+  }
   function downloadArea() {
     if (areaDownloading) return; // one download at a time — no stacked progress
     areaDownloading = true;
@@ -11510,9 +11566,12 @@ try {
       "?item wdt:P31/wdt:P279* wd:Q46831 . " +
       "OPTIONAL { ?item schema:description ?desc . FILTER(LANG(?desc)=\"en\") } " +
       "SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\" } } LIMIT 600";
+    // A ranges failure must not sink repeaters/tiles either —
+    // each part reports its own outcome in the banner.
     var rangesFetch = fetch("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(query),
       { headers: { "Accept": "application/sparql-results+json" } })
-    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .catch(function () { return null; });
     // Ham repeaters around the selected location from Hearham's
     // public list (hearham.com — "free to use in your application",
     // no account/key). v15 used the HAM Radio Atlas/ARD endpoint;
@@ -11520,22 +11579,46 @@ try {
     // returned 195 repeaters ALL north (PA/NJ/WV — MD/VA/DC not in
     // the dataset) and none south (Bob's Dec 26 screenshot).
     // Hearham has no radius parameter — it serves the full list
-    // (~10 MB) and we filter symmetrically to 120 mi around the
-    // selected location here, so coverage is even in every
-    // direction. No public GMRS source exists to download from
-    // (myGMRS/RepeaterBook need accounts), so GMRS stays the
-    // in-app AZ/CA/NV/UT/NM/CO list. A repeater-fetch failure
-    // must not sink the whole update.
-    var repsFetch = fetch("https://hearham.com/api/repeaters/v1")
-    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-    .catch(function () { return null; });
+    // (10.4 MB, uncompressed) and we filter symmetrically to
+    // 120 mi around the selected location, so coverage is even
+    // in every direction. No public GMRS source exists to
+    // download from (myGMRS/RepeaterBook need accounts), so GMRS
+    // stays the in-app AZ/CA/NV/UT/NM/CO list. A repeater-fetch
+    // failure must not sink the whole update.
+    //
+    // ROOT CAUSE of Bob's Dec 26 Florida failure: Hearham sends
+    // NO Access-Control-Allow-Origin header (verified live), so
+    // a browser/WebView fetch is CORS-blocked — from the app's
+    // file:// page and from the github.io web version alike.
+    // Server-side checks (curl) pass, which hid it. Fix: in the
+    // Android app the native shell downloads and radius-filters
+    // the list (MRAndroid.fetchRepeaters, no CORS, only the
+    // nearby subset crosses the bridge). The browser version
+    // still tries fetch and reports plainly if blocked.
+    var repsWeb = !(window.MRAndroid && MRAndroid.fetchRepeaters);
+    var repsFetch = repsWeb
+      ? fetch("https://hearham.com/api/repeaters/v1")
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .catch(function () { return null; })
+      : new Promise(function (resolve) {
+          var settled = false;
+          var done = function (v) { if (!settled) { settled = true; resolve(v); } };
+          window.__mrRepsDone = function (txt) {
+            try { done(txt ? JSON.parse(txt) : null); }
+            catch (e) { done(null); }
+          };
+          setTimeout(function () { done(null); }, 120000);
+          try { MRAndroid.fetchRepeaters(me.lat, me.lon, MAX_MI); }
+          catch (e) { done(null); }
+        });
     Promise.all([rangesFetch, repsFetch])
     .then(function (both) {
       var d = both[0], repData = both[1];
+      var rangesFound = d && d.results ? d.results.bindings.length : null;
       var have = {};
       RANGES.forEach(function (r) { have[r.name.toLowerCase()] = true; });
       var fresh = [];
-      d.results.bindings.forEach(function (b) {
+      (d && d.results ? d.results.bindings : []).forEach(function (b) {
         var name = b.itemLabel.value;
         var m = /Point\(([-0-9.]+) ([-0-9.]+)\)/.exec(b.coord.value);
         if (!m || have[name.toLowerCase()] || /^Q\d+$/.test(name)) return;
@@ -11556,7 +11639,7 @@ try {
       // phone); downloaded areas farther away are kept, in-app
       // listings are never touched. Private/closed listings keep
       // no tone, same rule as in-app listings.
-      var freshReps = [];
+      var freshReps = [], repsMatched = 0;
       if (Array.isArray(repData)) {
         var kept = REPEATERS.filter(function (r) {
           return r.src !== "dl" ||
@@ -11573,6 +11656,7 @@ try {
           var lat = Math.round(x.latitude * 10000) / 10000;
           var lon = Math.round(x.longitude * 10000) / 10000;
           if (MR.haversineMi(me.lat, me.lon, lat, lon) > MAX_MI) return;
+          repsMatched++;
           var freq = (x.frequency / 1e6).toFixed(4);
           var k = "ham|" + freq + "|" + lat.toFixed(3) + "|" + lon.toFixed(3);
           if (repHave[k]) return;
@@ -11598,8 +11682,14 @@ try {
         } catch (e) { }
       }
       lastListKey = "";
-      renderAreas("Got " + fresh.length + " new ranges, " +
-        freshReps.length + " repeaters near here. Downloading map tiles…");
+      renderAreas("Downloading map tiles… (ranges: " +
+        (rangesFound == null ? "couldn't download"
+          : rangesFound === 0 ? "none found within " + MAX_MI + " mi"
+          : fresh.length + " new") + "; ham repeaters: " +
+        (Array.isArray(repData)
+          ? (repsMatched === 0 ? "none listed within " + MAX_MI + " mi"
+             : freshReps.length + " downloaded")
+          : "couldn't download") + ")");
       var urls = tilesForArea(me.lat, me.lon, 60);
       var done = 0, failed = 0;
       var finish = function () {
@@ -11607,13 +11697,14 @@ try {
         var areas = savedAreas();
         areas.push({ label: label, lat: me.lat, lon: me.lon,
           ranges: fresh.length, repeaters: freshReps.length,
+          rangesFound: rangesFound, repsOk: Array.isArray(repData),
           tiles: done, t: Date.now() });
         localStorage.setItem("mr-areas", JSON.stringify(areas));
-        renderAreas("Done: " + fresh.length + " ranges, " +
-          freshReps.length + " repeaters, " + done + " map tiles" +
-          (failed ? " (" + failed + " tiles failed)" : "") +
-          (repData ? "" : " (repeaters couldn't download — try again)") +
-          ". This area now works offline.");
+        renderAreas(updateDoneMessage({
+          rangesFound: rangesFound, freshRanges: fresh.length,
+          repsOk: Array.isArray(repData), repsWeb: repsWeb,
+          repsMatched: repsMatched, freshReps: freshReps.length,
+          tiles: done, tilesFailed: failed }));
         // Radio info for the downloaded area shows right away,
         // without leaving Test Loc.
         refreshList(); drawMap(); renderDetailReps(); coverageCheck();
@@ -11671,12 +11762,20 @@ try {
   // around the selected location (Test Loc if set, else GPS).
   function coverageCheck() {
     var me = myPos();
+    // An area already checked with Update Data (center within
+    // 60 mi) must not nag again — e.g. Jacksonville, where the
+    // honest answer is no ranges exist within 120 mi.
+    var checked = savedAreas().filter(function (a) {
+      return a.lat != null &&
+        MR.haversineMi(me.lat, me.lon, a.lat, a.lon) <= 60;
+    });
     var nearest = 1e9;
     RANGES.forEach(function (r) {
       var d = MR.haversineMi(me.lat, me.lon, r.lat, r.lon);
       if (d < nearest) nearest = d;
     });
-    if (nearest > MAX_MI) {
+    if (nearest > MAX_MI &&
+        !checked.some(function (a) { return a.rangesFound != null; })) {
       setBanner("coverage",
         "No ranges downloaded near here yet — tap ⬇ Update Data " +
         "with signal to download ranges, repeaters and map around " +
@@ -11691,7 +11790,8 @@ try {
         var d = MR.haversineMi(me.lat, me.lon, rep.lat, rep.lon);
         if (d < nearestRep) nearestRep = d;
       });
-      if (nearestRep > MAX_MI) {
+      if (nearestRep > MAX_MI &&
+          !(showHam && checked.some(function (a) { return a.repsOk; }))) {
         setBanner("coverage", showHam
           ? "No repeaters listed near here yet — tap ⬇ Update Data " +
             "with signal to download repeaters around your " +
