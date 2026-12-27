@@ -87,7 +87,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v12</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v13</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="banner"></div>
@@ -98,7 +98,7 @@
 </div>
 <div id="mapWrap">
   <canvas id="map"></canvas>
-  <div id="testLocChip">🧪 TEST LOCATION — not real GPS</div>
+  <div id="testLocChip">🧪 Test Loc</div>
   <div class="mapBtns">
     <button id="northBtn" aria-label="Map orientation toggle" style="width:auto;padding:0 10px;font-size:13px;">Phone↑</button>
     <button id="zoomIn" aria-label="Zoom in">+</button>
@@ -106,7 +106,7 @@
     <button id="followBtn" class="on" aria-label="Center on me">◎</button>
     <button id="gmrsBtn" class="bandBtn gmrs on" aria-pressed="true" aria-label="Toggle GMRS repeater layer" title="GMRS repeater layer on/off (GMRS license + GMRS radio)">📡 GMRS</button>
     <button id="hamBtn" class="bandBtn ham on" aria-pressed="true" aria-label="Toggle ham repeater layer" title="Ham repeater layer on/off (amateur license + ham radio)">📡 Ham</button>
-    <button id="testLocBtn" aria-label="Deactivate test location and return to actual GPS location" title="Deactivate test location, return to actual GPS">✕ Test loc — use real GPS</button>
+    <button id="testLocBtn" aria-label="Deactivate test location and return to actual GPS location" title="Deactivate test location, return to actual GPS">✕ Test Loc</button>
   </div>
   <div id="attrib">© OpenStreetMap contributors</div>
 </div>
@@ -10504,7 +10504,7 @@ try {
   }
   function updateStatus() {
     var parts = [];
-    if (testPos) parts.push("🧪 TEST LOCATION");
+    if (testPos) parts.push("🧪 Test Loc");
     parts.push(gps ? "GPS ±" + Math.round(gps.acc) + " m" : (gpsErr || "GPS searching…"));
     parts.push(heading == null ? "compass —" : "compass " + accLabel());
     statusEl.textContent = parts.join(" · ");
@@ -10760,7 +10760,7 @@ try {
       ctx.fillStyle = "#3e2723";
       ctx.beginPath(); ctx.arc(0, 0, 3, 0, 2 * Math.PI); ctx.fill();
       ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
-      var tlabel = "Test location";
+      var tlabel = "Test Loc";
       var ttw = ctx.measureText(tlabel).width;
       ctx.fillStyle = "rgba(249,168,37,.92)";
       ctx.fillRect(-ttw / 2 - 4, 15, ttw + 8, 15);
@@ -11058,7 +11058,7 @@ try {
       (group.band === "GMRS" ? "GMRS" : "ham") + " repeater" +
       (group.reps.length > 1 ? "s" : "") + " · " +
       dist.toFixed(dist < 10 ? 1 : 0) + " mi · bearing " + Math.round(brg) +
-      "° " + MR.cardinal(brg) + (testPos ? " from test location" : "") +
+      "° " + MR.cardinal(brg) + (testPos ? " from Test Loc" : "") +
       " · " + info.note +
       " Public listings.";
     var otherBand = group.band === "GMRS" ? "ham" : "GMRS";
@@ -11169,7 +11169,7 @@ try {
     ctx.fillRect(rp.x - tw / 2 - 4, rp.y - 36, tw + 8, 17);
     ctx.fillStyle = "#3e2723";
     ctx.fillText(label, rp.x, rp.y - 23);
-    var meLabel = testPos ? "Test location" : "You";
+    var meLabel = testPos ? "Test Loc" : "You";
     var meTw = ctx.measureText(meLabel).width;
     ctx.fillStyle = testPos ? "rgba(249,168,37,.92)" : "rgba(255,255,255,.85)";
     ctx.fillRect(mp.x - meTw / 2 - 4, mp.y + 11, meTw + 8, 16);
@@ -11185,7 +11185,7 @@ try {
     $("detailName").textContent = r.name;
     $("detailSub").textContent = dist.toFixed(dist < 10 ? 1 : 0) + " mi away · bearing " +
       Math.round(brg) + "° " + MR.cardinal(brg) +
-      (testPos ? " from test location" : " from you") +
+      (testPos ? " from Test Loc" : " from you") +
       (r.approx ? " · position approximate" : "");
     var peakLine = "";
     if (r.peak && r.peakFt) peakLine = "Highest peak: " + r.peak + " — " +
