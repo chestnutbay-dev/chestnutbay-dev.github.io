@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v14</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v15</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -122,7 +122,7 @@
 </div>
 <div id="listHead">
   <div class="lbl" id="listLbl">Ranges in the direction you're facing:</div>
-  <span><button id="areaBtn">⬇ Cache area</button> <button id="calBtn">Calibrate</button></span>
+  <span><button id="areaBtn" title="Download ranges, repeaters and map around your selected location. Long-press to manage downloaded areas.">⬇ Update Data</button> <button id="calBtn">Calibrate</button></span>
 </div>
 <div id="rangeList"></div>
 
@@ -161,12 +161,12 @@
 </div>
 
 <div class="overlay" id="areaOverlay">
-  <h2>Offline areas</h2>
-  <div class="sub">Download ranges and map tiles around a place, then use them with no signal — like Google Maps offline areas. The bundled Southwest ranges always work.</div>
+  <h2>Downloaded areas</h2>
+  <div class="sub">⬇ Update Data downloads mountain ranges, ham repeaters and map tiles around your selected location — your GPS spot, or Test Loc if one is set — so they work with no signal. Ranges and repeaters for Arizona and the Southwest are already in the app. Tap a downloaded area below to delete it.</div>
   <div id="areaStatus" class="desc"></div>
   <div id="areaList" style="margin-top:14px;"></div>
   <div class="closeRow">
-    <button id="areaDownload">Download here</button>
+    <button id="areaDownload">⬇ Update Data here</button>
     <button id="areaClose">Close</button>
   </div>
 </div>
@@ -10434,6 +10434,17 @@ var REPEATERS = [
   "range": null
  }
 ];
+try {
+  var dlReps = JSON.parse(localStorage.getItem("mr-downloaded-repeaters") || "[]");
+  var repHave = {};
+  REPEATERS.forEach(function (r) {
+    repHave[r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3)] = true;
+  });
+  dlReps.forEach(function (r) {
+    var k = r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3);
+    if (!repHave[k]) { repHave[k] = true; REPEATERS.push(r); }
+  });
+} catch (e) { }
 var RANGES = BUNDLED_RANGES.slice();
 try {
   var dl = JSON.parse(localStorage.getItem("mr-downloaded-ranges") || "[]");
@@ -10987,7 +10998,8 @@ try {
     var h = headingSmooth == null ? 0 : headingSmooth;
     coneList = MR.inCone(RANGES, me.lat, me.lon, h, CONE_HALF, MAX_MI);
     var key = coneList.map(function (e) { return e.range.name; }).join("|") +
-      "@" + Math.round(h / 5) + (headingSmooth == null ? "|noheading" : "");
+      "@" + Math.round(h / 5) + (headingSmooth == null ? "|noheading" : "") +
+      "|" + me.lat.toFixed(2) + "," + me.lon.toFixed(2) + (testPos ? "|test" : "");
     if (key === lastListKey) return;
     lastListKey = key;
     var list = $("rangeList");
@@ -11033,7 +11045,7 @@ try {
   }
 
 
-  function repLine(rep, distMi) {
+  function repLine(rep, distMi, distLabel) {
     // Private / membership repeaters are shown, tones never listed.
     var access = rep.access || (rep.use === "OPEN" ? "open" : "private");
     var tone = access === "open" && rep.tone && rep.tone !== "/"
@@ -11048,7 +11060,7 @@ try {
       escapeHtml(rep.loc) + (rep.county ? ", " + escapeHtml(rep.county) + " Co." : "") +
       " " + rep.state +
       (distMi != null ? " · " + distMi.toFixed(distMi < 10 ? 1 : 0) +
-        " mi from this range" : "") + "</span></div>";
+        " mi " + (distLabel || "from you") : "") + "</span></div>";
   }
   var BAND_INFO = {
     GMRS: { title: "GMRS repeaters", color: "#e57373",
@@ -11068,7 +11080,7 @@ try {
       (titleOverride || info.title) + " (" + items.length + ")</b>" +
       "<div style='color:#9aa0a6;font-size:12px;'>" + info.note + "</div>" +
       (items.length ? sorted.map(function (it) {
-          return repLine(it.rep || it, it.distMi);
+          return repLine(it.rep || it, it.distMi, it.distLabel);
         }).join("")
         : "<div style='padding:7px 0;color:#9aa0a6;'>" +
           (emptyText || "None listed.") + "</div>") +
@@ -11082,26 +11094,38 @@ try {
     if (!showGmrs && !showHam) return "";
     var rangeReps = REPEATERS.filter(function (rep) { return rep.range === r.name; });
     var split = MR.splitBands(rangeReps);
-    // Only 65 of 380 bundled ranges have repeaters assigned to them,
-    // and downloaded ranges never do — the old code returned ""
-    // then, so testing other locations showed no radio info at all
-    // (Bob, Dec 26). Now each enabled band falls back to the
-    // nearest listings to this range, or says plainly that there
-    // are none in bundled coverage. Disabled band: no mention.
+    // The selected location (Test Loc if set, else GPS) is the
+    // base everything is located from (Bob, Dec 26): distances in
+    // these listings are from that base. Only some ranges have
+    // repeaters assigned to them, so each enabled band falls back
+    // to the nearest listings to this range, or says plainly what
+    // to do next. Disabled band: no mention.
+    var me = myPos();
+    var distLabel = testPos ? "from Test Loc" : "from you";
+    function withBaseDist(rep) {
+      return { rep: rep, distLabel: distLabel,
+        distMi: MR.haversineMi(me.lat, me.lon, rep.lat, rep.lon) };
+    }
     function section(band, assigned) {
-      if (assigned.length) return bandSectionHtml(band, assigned);
+      if (assigned.length)
+        return bandSectionHtml(band, assigned.map(withBaseDist));
       var near = REPEATERS.filter(function (rep) { return rep.band === band; })
         .map(function (rep) {
           return { rep: rep,
-            distMi: MR.haversineMi(r.lat, r.lon, rep.lat, rep.lon) };
+            rangeMi: MR.haversineMi(r.lat, r.lon, rep.lat, rep.lon) };
         })
-        .filter(function (it) { return it.distMi <= 60; })
-        .sort(function (a, b) { return a.distMi - b.distMi; })
-        .slice(0, 8);
+        .filter(function (it) { return it.rangeMi <= 60; })
+        .sort(function (a, b) { return a.rangeMi - b.rangeMi; })
+        .slice(0, 8)
+        .map(function (it) { return withBaseDist(it.rep); });
       return bandSectionHtml(band, near,
         "Nearest " + BAND_INFO[band].title.toLowerCase(),
-        "None listed within 60 mi of this range. Bundled radio " +
-        "coverage is AZ/CA/NV/UT/NM/CO.");
+        band === "GMRS"
+          ? "None listed within 60 mi of this range. GMRS listings " +
+            "in the app cover AZ, CA, NV, UT, NM and CO."
+          : "None listed within 60 mi of this range. Tap " +
+            "⬇ Update Data (needs signal) to download repeaters " +
+            "around your selected location.");
     }
     return "<div style='margin-top:16px;'><b>📡 Repeaters " +
       (rangeReps.length ? "on this range" : "near this range") + "</b>" +
@@ -11402,14 +11426,17 @@ try {
     var areas = savedAreas();
     if (!areas.length) {
       list.innerHTML = "<div class='sub'>No downloaded areas yet. " +
-        "Bundled coverage: Arizona and the Southwest (" + BUNDLED_RANGES.length + " ranges).</div>";
+        "Ranges and repeaters for Arizona and the Southwest (" +
+        BUNDLED_RANGES.length + " ranges) are already in the app.</div>";
       return;
     }
     areas.forEach(function (a, i) {
       var row = document.createElement("div");
       row.className = "rangeRow";
       row.innerHTML = "<div class='nm'>" + escapeHtml(a.label) + "</div>" +
-        "<div class='meta'>" + a.ranges + " ranges · " + a.tiles + " tiles<br>" +
+        "<div class='meta'>" + a.ranges + " ranges · " +
+        (a.repeaters ? a.repeaters + " repeaters · " : "") +
+        a.tiles + " map tiles<br>" +
         new Date(a.t).toLocaleDateString() + " · tap to delete</div>";
       row.addEventListener("click", function () {
         if (!confirm("Delete downloaded area " + a.label + "?")) return;
@@ -11438,9 +11465,12 @@ try {
   function downloadArea() {
     if (areaDownloading) return; // one download at a time — no stacked progress
     areaDownloading = true;
+    // Downloads center on the selected location: Test Loc if set,
+    // else GPS — the same base everything else is located from.
     var me = myPos();
-    var label = me.lat.toFixed(2) + ", " + me.lon.toFixed(2);
-    renderAreas("Downloading ranges near " + label + "…");
+    var label = me.lat.toFixed(2) + ", " + me.lon.toFixed(2) +
+      (testPos ? " (Test Loc)" : "");
+    renderAreas("Downloading ranges and repeaters near " + label + "…");
     var query = "SELECT ?itemLabel ?coord ?desc WHERE { " +
       "SERVICE wikibase:around { ?item wdt:P625 ?coord . " +
       "bd:serviceParam wikibase:center \"Point(" + me.lon + " " + me.lat + ")\"^^geo:wktLiteral . " +
@@ -11448,10 +11478,21 @@ try {
       "?item wdt:P31/wdt:P279* wd:Q46831 . " +
       "OPTIONAL { ?item schema:description ?desc . FILTER(LANG(?desc)=\"en\") } " +
       "SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\" } } LIMIT 600";
-    fetch("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(query),
+    var rangesFetch = fetch("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(query),
       { headers: { "Accept": "application/sparql-results+json" } })
+    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    // Ham repeaters around the selected location from the public
+    // HAM Radio Atlas endpoint (ARD data, CC0). No public GMRS
+    // source exists to download from (myGMRS/RepeaterBook need
+    // accounts), so GMRS stays the in-app AZ/CA/NV/UT/NM/CO list.
+    // A repeater-fetch failure must not sink the whole update.
+    var repsFetch = fetch("https://bg7bag.com/wp-json/bg7bag/v1/repeaters?lat=" +
+      me.lat + "&lon=" + me.lon + "&radius=193&limit=500")
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-    .then(function (d) {
+    .catch(function () { return null; });
+    Promise.all([rangesFetch, repsFetch])
+    .then(function (both) {
+      var d = both[0], repData = both[1];
       var have = {};
       RANGES.forEach(function (r) { have[r.name.toLowerCase()] = true; });
       var fresh = [];
@@ -11470,20 +11511,62 @@ try {
       var dl = downloadedRanges().concat(fresh);
       localStorage.setItem("mr-downloaded-ranges", JSON.stringify(dl));
       RANGES = RANGES.concat(fresh);
+      // Merge downloaded ham repeaters (dedupe vs everything known);
+      // private ones keep no tone, same rule as in-app listings.
+      var freshReps = [];
+      if (repData && repData.results) {
+        var repHave = {};
+        REPEATERS.forEach(function (r) {
+          repHave[r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" +
+            r.lon.toFixed(3)] = true;
+        });
+        repData.results.forEach(function (x) {
+          if (x.isOperational === false || !x.outputFrequency ||
+              x.latitude == null || x.longitude == null) return;
+          var freq = Number(x.outputFrequency).toFixed(4);
+          var lat = Math.round(x.latitude * 10000) / 10000;
+          var lon = Math.round(x.longitude * 10000) / 10000;
+          var k = "ham|" + freq + "|" + lat.toFixed(3) + "|" + lon.toFixed(3);
+          if (repHave[k]) return;
+          repHave[k] = true;
+          var open = x.isOpen !== false;
+          freshReps.push({ band: "ham", freq: freq,
+            tone: open && x.ctcssTx ? String(x.ctcssTx) : "",
+            loc: x.nearestCity || "", county: x.county || "",
+            state: x.state || "", call: x.callsign || "",
+            use: open ? "OPEN" : "PRIVATE",
+            access: open ? "open" : "private",
+            lat: lat, lon: lon, range: null });
+        });
+        if (freshReps.length) {
+          var dlReps = [];
+          try { dlReps = JSON.parse(localStorage.getItem("mr-downloaded-repeaters") || "[]"); }
+          catch (e) { }
+          localStorage.setItem("mr-downloaded-repeaters",
+            JSON.stringify(dlReps.concat(freshReps)));
+          REPEATERS = REPEATERS.concat(freshReps);
+        }
+      }
       lastListKey = "";
-      renderAreas("Got " + fresh.length + " new ranges. Downloading map tiles…");
+      renderAreas("Got " + fresh.length + " new ranges, " +
+        freshReps.length + " new repeaters. Downloading map tiles…");
       var urls = tilesForArea(me.lat, me.lon, 60);
       var done = 0, failed = 0;
       var finish = function () {
         areaDownloading = false;
         var areas = savedAreas();
         areas.push({ label: label, lat: me.lat, lon: me.lon,
-          ranges: fresh.length, tiles: done, t: Date.now() });
+          ranges: fresh.length, repeaters: freshReps.length,
+          tiles: done, t: Date.now() });
         localStorage.setItem("mr-areas", JSON.stringify(areas));
-        renderAreas("Done: " + fresh.length + " ranges, " + done + " map tiles" +
+        renderAreas("Done: " + fresh.length + " ranges, " +
+          freshReps.length + " repeaters, " + done + " map tiles" +
           (failed ? " (" + failed + " tiles failed)" : "") +
+          (repData ? "" : " (repeaters couldn't download — try again)") +
           ". This area now works offline.");
-        refreshList(); drawMap();
+        // Radio info for the downloaded area shows right away,
+        // without leaving Test Loc.
+        refreshList(); drawMap(); renderDetailReps(); coverageCheck();
       };
       if (!tileStore) { finish(); return; }
       tileStore.then(function (c) {
@@ -11533,9 +11616,9 @@ try {
   });
   $("areaDownload").addEventListener("click", downloadArea);
 
-  // Coverage hint: far from every known range -> suggest download;
-  // far from every bundled repeater -> say so instead of silently
-  // showing no radio info (test locations outside AZ/CA/NV/UT/NM/CO).
+  // Coverage hint, in plain words: far from every known range or
+  // repeater -> say so and point at ⬇ Update Data, which downloads
+  // around the selected location (Test Loc if set, else GPS).
   function coverageCheck() {
     var me = myPos();
     var nearest = 1e9;
@@ -11545,7 +11628,9 @@ try {
     });
     if (nearest > MAX_MI) {
       setBanner("coverage",
-        "Outside downloaded coverage — tap ⬇ Cache area with signal to download ranges and map for here.");
+        "No ranges downloaded near here yet — tap ⬇ Update Data " +
+        "with signal to download ranges, repeaters and map around " +
+        "your selected location.");
       return;
     }
     if (showGmrs || showHam) {
@@ -11557,9 +11642,12 @@ try {
         if (d < nearestRep) nearestRep = d;
       });
       if (nearestRep > MAX_MI) {
-        setBanner("coverage",
-          "No bundled repeater listings within " + MAX_MI +
-          " mi of here — bundled radio coverage is AZ/CA/NV/UT/NM/CO.");
+        setBanner("coverage", showHam
+          ? "No repeaters listed near here yet — tap ⬇ Update Data " +
+            "with signal to download repeaters around your " +
+            "selected location."
+          : "No GMRS repeaters listed near here — GMRS listings " +
+            "in the app cover AZ, CA, NV, UT, NM and CO.");
         return;
       }
     }
