@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v15</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v16</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -10442,6 +10442,7 @@ try {
   });
   dlReps.forEach(function (r) {
     var k = r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3);
+    r.src = "dl"; // downloaded, not in-app: Update Data may replace it
     if (!repHave[k]) { repHave[k] = true; REPEATERS.push(r); }
   });
 } catch (e) { }
@@ -10758,6 +10759,29 @@ try {
     // Antennas are viewport-based, like range markers above: any
     // posting on screen draws, wherever my real/test position is.
     var postings = MR.sitePostings(REPEATERS, showGmrs, showHam);
+    // Zoomed far out, hundreds of antenna glyphs merge into a solid
+    // blob (Bob's Dec 26 screenshot). Below zoom 8, cluster postings
+    // per band into ~30px screen cells: one antenna + count badge.
+    // Tapping a cluster zooms in on it instead of opening a list.
+    if (zoom < 8) {
+      var cells = {};
+      postings.forEach(function (g) {
+        var p = toPx(g.lat, g.lon);
+        if (Math.abs(p.x - s.w / 2) > viewMargin ||
+            Math.abs(p.y - s.h / 2) > viewMargin) return;
+        var ck = g.band + "|" + Math.round(p.x / 30) + "," + Math.round(p.y / 30);
+        if (!cells[ck]) cells[ck] = { lat: 0, lon: 0, band: g.band,
+          reps: [], sites: 0, clusterSites: 0 };
+        var c = cells[ck];
+        c.lat += g.lat; c.lon += g.lon; c.sites++; c.clusterSites++;
+        c.reps = c.reps.concat(g.reps);
+      });
+      postings = Object.keys(cells).map(function (k) {
+        var c = cells[k];
+        c.lat /= c.sites; c.lon /= c.sites;
+        return c;
+      });
+    }
     var bandsAt = {};
     postings.forEach(function (g) {
       var k = g.lat.toFixed(3) + "," + g.lon.toFixed(3);
@@ -10896,7 +10920,13 @@ try {
       var d = Math.hypot(m.x - p.x, m.y - p.y);
       if (d < bestRepD) { bestRepD = d; bestRep = m.group; }
     });
-    if (bestRep && bestRepD <= bestD) openRepeaters(bestRep);
+    if (bestRep && bestRepD <= bestD) {
+      if (bestRep.clusterSites > 1 && zoom < 8) {
+        center = { lat: bestRep.lat, lon: bestRep.lon };
+        zoom = Math.min(17, zoom + 2);
+        setFollow(false); drawMap();
+      } else openRepeaters(bestRep);
+    }
     else if (best) openDetail(best);
   }
   function doubleTapAt(p) {
@@ -11055,7 +11085,9 @@ try {
       : rep.band === "GMRS" ? " · open" : "";
     return "<div style='padding:7px 0;border-bottom:1px solid #2a2c2f;'>" +
       "<b>" + escapeHtml(rep.freq) + "</b>" +
-      (rep.call ? " · " + escapeHtml(rep.call) : "") + tone + use +
+      (rep.call ? " · " + escapeHtml(rep.call) : "") +
+      (rep.modes && rep.modes !== "FM" ? " · " + escapeHtml(rep.modes) : "") +
+      tone + use +
       "<br><span style='color:#9aa0a6;font-size:13px;'>" +
       escapeHtml(rep.loc) + (rep.county ? ", " + escapeHtml(rep.county) + " Co." : "") +
       " " + rep.state +
@@ -11131,7 +11163,7 @@ try {
       (rangeReps.length ? "on this range" : "near this range") + "</b>" +
       (showGmrs ? section("GMRS", split.GMRS) : "") +
       (showHam ? section("ham", split.ham) : "") +
-      "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
+      "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages; downloaded ham listings from Hearham). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
   }
   function renderDetailReps() {
     var el = $("detailReps");
@@ -11481,13 +11513,20 @@ try {
     var rangesFetch = fetch("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(query),
       { headers: { "Accept": "application/sparql-results+json" } })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
-    // Ham repeaters around the selected location from the public
-    // HAM Radio Atlas endpoint (ARD data, CC0). No public GMRS
-    // source exists to download from (myGMRS/RepeaterBook need
-    // accounts), so GMRS stays the in-app AZ/CA/NV/UT/NM/CO list.
-    // A repeater-fetch failure must not sink the whole update.
-    var repsFetch = fetch("https://bg7bag.com/wp-json/bg7bag/v1/repeaters?lat=" +
-      me.lat + "&lon=" + me.lon + "&radius=193&limit=500")
+    // Ham repeaters around the selected location from Hearham's
+    // public list (hearham.com — "free to use in your application",
+    // no account/key). v15 used the HAM Radio Atlas/ARD endpoint;
+    // its data covers only 26 states, so around Washington DC it
+    // returned 195 repeaters ALL north (PA/NJ/WV — MD/VA/DC not in
+    // the dataset) and none south (Bob's Dec 26 screenshot).
+    // Hearham has no radius parameter — it serves the full list
+    // (~10 MB) and we filter symmetrically to 120 mi around the
+    // selected location here, so coverage is even in every
+    // direction. No public GMRS source exists to download from
+    // (myGMRS/RepeaterBook need accounts), so GMRS stays the
+    // in-app AZ/CA/NV/UT/NM/CO list. A repeater-fetch failure
+    // must not sink the whole update.
+    var repsFetch = fetch("https://hearham.com/api/repeaters/v1")
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .catch(function () { return null; });
     Promise.all([rangesFetch, repsFetch])
@@ -11511,45 +11550,56 @@ try {
       var dl = downloadedRanges().concat(fresh);
       localStorage.setItem("mr-downloaded-ranges", JSON.stringify(dl));
       RANGES = RANGES.concat(fresh);
-      // Merge downloaded ham repeaters (dedupe vs everything known);
-      // private ones keep no tone, same rule as in-app listings.
+      // Downloaded ham repeaters REPLACE whatever was downloaded
+      // before within 120 mi of the selected location (so
+      // re-running Update Data fixes v15's north-only data on the
+      // phone); downloaded areas farther away are kept, in-app
+      // listings are never touched. Private/closed listings keep
+      // no tone, same rule as in-app listings.
       var freshReps = [];
-      if (repData && repData.results) {
+      if (Array.isArray(repData)) {
+        var kept = REPEATERS.filter(function (r) {
+          return r.src !== "dl" ||
+            MR.haversineMi(me.lat, me.lon, r.lat, r.lon) > MAX_MI;
+        });
         var repHave = {};
-        REPEATERS.forEach(function (r) {
+        kept.forEach(function (r) {
           repHave[r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" +
             r.lon.toFixed(3)] = true;
         });
-        repData.results.forEach(function (x) {
-          if (x.isOperational === false || !x.outputFrequency ||
+        repData.forEach(function (x) {
+          if (!x || x.operational !== 1 || !x.frequency ||
               x.latitude == null || x.longitude == null) return;
-          var freq = Number(x.outputFrequency).toFixed(4);
           var lat = Math.round(x.latitude * 10000) / 10000;
           var lon = Math.round(x.longitude * 10000) / 10000;
+          if (MR.haversineMi(me.lat, me.lon, lat, lon) > MAX_MI) return;
+          var freq = (x.frequency / 1e6).toFixed(4);
           var k = "ham|" + freq + "|" + lat.toFixed(3) + "|" + lon.toFixed(3);
           if (repHave[k]) return;
           repHave[k] = true;
-          var open = x.isOpen !== false;
-          freshReps.push({ band: "ham", freq: freq,
-            tone: open && x.ctcssTx ? String(x.ctcssTx) : "",
-            loc: x.nearestCity || "", county: x.county || "",
-            state: x.state || "", call: x.callsign || "",
+          var restr = String(x.restriction || "").toLowerCase();
+          var open = restr.indexOf("closed") < 0 &&
+            restr.indexOf("private") < 0 &&
+            restr.indexOf("emergency") < 0;
+          var tone = open && /^\d+(\.\d+)?$/.test(String(x.encode || ""))
+            ? String(x.encode) : "";
+          freshReps.push({ band: "ham", freq: freq, tone: tone,
+            loc: x.city || "", county: "", state: "",
+            call: x.callsign || "", modes: String(x.mode || "FM").trim(),
             use: open ? "OPEN" : "PRIVATE",
             access: open ? "open" : "private",
-            lat: lat, lon: lon, range: null });
+            lat: lat, lon: lon, range: null, src: "dl" });
         });
-        if (freshReps.length) {
-          var dlReps = [];
-          try { dlReps = JSON.parse(localStorage.getItem("mr-downloaded-repeaters") || "[]"); }
-          catch (e) { }
-          localStorage.setItem("mr-downloaded-repeaters",
-            JSON.stringify(dlReps.concat(freshReps)));
-          REPEATERS = REPEATERS.concat(freshReps);
-        }
+        REPEATERS = kept.concat(freshReps);
+        try {
+          localStorage.setItem("mr-downloaded-repeaters", JSON.stringify(
+            kept.filter(function (r) { return r.src === "dl"; })
+              .concat(freshReps)));
+        } catch (e) { }
       }
       lastListKey = "";
       renderAreas("Got " + fresh.length + " new ranges, " +
-        freshReps.length + " new repeaters. Downloading map tiles…");
+        freshReps.length + " repeaters near here. Downloading map tiles…");
       var urls = tilesForArea(me.lat, me.lon, 60);
       var done = 0, failed = 0;
       var finish = function () {
