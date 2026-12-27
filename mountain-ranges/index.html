@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v17</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v18</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -11169,8 +11169,9 @@ try {
       return bandSectionHtml(band, near,
         "Nearest " + BAND_INFO[band].title.toLowerCase(),
         band === "GMRS"
-          ? "None listed within 60 mi of this range. GMRS listings " +
-            "in the app cover AZ, CA, NV, UT, NM and CO."
+          ? "None listed within 60 mi of this range. Tap " +
+            "⬇ Update Data (needs signal) to download GMRS " +
+            "repeaters around your selected location."
           : "None listed within 60 mi of this range. Tap " +
             "⬇ Update Data (needs signal) to download repeaters " +
             "around your selected location.");
@@ -11179,7 +11180,7 @@ try {
       (rangeReps.length ? "on this range" : "near this range") + "</b>" +
       (showGmrs ? section("GMRS", split.GMRS) : "") +
       (showHam ? section("ham", split.ham) : "") +
-      "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages; downloaded ham listings from Hearham). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
+      "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages; downloaded ham listings from Hearham, downloaded GMRS listings from RepeaterBook). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
   }
   function renderDetailReps() {
     var el = $("detailReps");
@@ -11537,6 +11538,18 @@ try {
     else if (o.freshReps > 0)
       parts.push(o.freshReps + " ham repeater" + (o.freshReps === 1 ? "" : "s"));
     else parts.push("ham repeaters already up to date");
+    if (!o.gmrsOk) {
+      parts.push(o.gmrsWeb
+        ? "GMRS repeaters can't download in the browser version " +
+          "(the GMRS list blocks browser downloads)"
+        : "GMRS repeaters couldn't download");
+      failed = true;
+    }
+    else if (o.gmrsMatched === 0)
+      parts.push("no GMRS repeaters listed within " + MAX_MI + " mi");
+    else if (o.freshGmrs > 0)
+      parts.push(o.freshGmrs + " GMRS repeater" + (o.freshGmrs === 1 ? "" : "s"));
+    else parts.push("GMRS repeaters already up to date");
     parts.push(o.tiles + " map tile" + (o.tiles === 1 ? "" : "s") +
       (o.tilesFailed ? " (" + o.tilesFailed + " tiles failed)" : ""));
     if (o.tilesFailed) failed = true;
@@ -11549,6 +11562,39 @@ try {
       "to try again with signal.";
     return (failed ? "Update partly done: " : "Update done: ") +
       parts.join(", ") + ". " + tail;
+  }
+  // Browser-path GMRS proximity parser (Android gets parsed JSON
+  // from the native bridge, with city-page tones; here tones are
+  // hidden by the source, so open postings show without tone).
+  function parseGmrsProx(html, lat, lon) {
+    var winds = ["N","NNE","NE","ENE","E","ESE","SE","SSE",
+                 "S","SSW","SW","WSW","W","WNW","NW","NNW"];
+    var out = [], rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/g, m;
+    while ((m = rowRe.exec(html)) !== null) {
+      var row = m[1];
+      if (row.indexOf("462.") < 0) continue;
+      var cells = [], cellRe = /<td[^>]*>([\s\S]*?)<\/td>/g, cm;
+      while ((cm = cellRe.exec(row)) !== null) {
+        cells.push(cm[1].replace(/<[^>]+>/g, " ")
+          .replace(/&amp;/g, "&").replace(/\s+/g, " ").trim());
+      }
+      if (cells.length < 12 || cells[1].indexOf("462.") !== 0) continue;
+      if (cells[11].indexOf("\uD83D\uDD34") >= 0) continue; // off-air
+      var mi = parseFloat(cells[9]);
+      if (isNaN(mi)) continue;
+      var brg = Math.max(0, winds.indexOf(cells[10])) * 22.5;
+      var d = mi / 3958.8, pr = Math.PI / 180;
+      var la1 = lat * pr, lo1 = lon * pr, th = brg * pr;
+      var la2 = Math.asin(Math.sin(la1) * Math.cos(d) +
+        Math.cos(la1) * Math.sin(d) * Math.cos(th));
+      var lo2 = lo1 + Math.atan2(Math.sin(th) * Math.sin(d) * Math.cos(la1),
+        Math.cos(d) - Math.sin(la1) * Math.sin(la2));
+      out.push({ freq: cells[1], loc: cells[6], state: cells[7],
+        call: cells[5], use: cells[8], tone: "", county: "",
+        lat: Math.round(la2 / pr * 10000) / 10000,
+        lon: Math.round(lo2 / pr * 10000) / 10000 });
+    }
+    return out;
   }
   function downloadArea() {
     if (areaDownloading) return; // one download at a time — no stacked progress
@@ -11581,10 +11627,27 @@ try {
     // Hearham has no radius parameter — it serves the full list
     // (10.4 MB, uncompressed) and we filter symmetrically to
     // 120 mi around the selected location, so coverage is even
-    // in every direction. No public GMRS source exists to
-    // download from (myGMRS/RepeaterBook need accounts), so GMRS
-    // stays the in-app AZ/CA/NV/UT/NM/CO list. A repeater-fetch
-    // failure must not sink the whole update.
+    // in every direction. A repeater-fetch failure must not sink
+    // the whole update.
+    //
+    // GMRS (Bob, Dec 26, 2026: "gmrs stations are not showing
+    // anywhere in the east"): the in-app GMRS list covers only
+    // AZ/CA/NV/UT/NM/CO and Hearham has essentially no GMRS
+    // (5 entries in 462-467 MHz, 3 operational — checked live).
+    // RepeaterBook's public GMRS proximity search needs no
+    // account and its robots.txt allows user-triggered
+    // retrieval; bulk bundling and its API need permission/token
+    // and myGMRS needs login, so none of those are used. The
+    // Android shell fetches proximity rows natively
+    // (MRAndroid.fetchGmrs, no CORS) and enriches open
+    // repeaters with tone+county from the public city pages
+    // (proximity rows hide tones); closed repeaters are
+    // postings only, tone withheld. Pins are computed from the
+    // row's distance + direction from the selected location
+    // (approx, like the in-app city-approx pins). Verified
+    // live Dec 26: Washington DC 90 GMRS within 120 mi,
+    // Jacksonville 45. Browser version tries fetch and reports
+    // plainly if blocked (no CORS header).
     //
     // ROOT CAUSE of Bob's Dec 26 Florida failure: Hearham sends
     // NO Access-Control-Allow-Origin header (verified live), so
@@ -11611,9 +11674,27 @@ try {
           try { MRAndroid.fetchRepeaters(me.lat, me.lon, MAX_MI); }
           catch (e) { done(null); }
         });
-    Promise.all([rangesFetch, repsFetch])
+    var gmrsWeb = !(window.MRAndroid && MRAndroid.fetchGmrs);
+    var gmrsFetch = gmrsWeb
+      ? fetch("https://www.repeaterbook.com/gmrs/prox_result.php?lat=" +
+          me.lat + "&long=" + me.lon + "&distance=" + MAX_MI + "&Dunit=m")
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+        .then(function (html) { return parseGmrsProx(html, me.lat, me.lon); })
+        .catch(function () { return null; })
+      : new Promise(function (resolve) {
+          var settled = false;
+          var done = function (v) { if (!settled) { settled = true; resolve(v); } };
+          window.__mrGmrsDone = function (txt) {
+            try { done(txt ? JSON.parse(txt) : null); }
+            catch (e) { done(null); }
+          };
+          setTimeout(function () { done(null); }, 180000);
+          try { MRAndroid.fetchGmrs(me.lat, me.lon, MAX_MI); }
+          catch (e) { done(null); }
+        });
+    Promise.all([rangesFetch, repsFetch, gmrsFetch])
     .then(function (both) {
-      var d = both[0], repData = both[1];
+      var d = both[0], repData = both[1], gmrsData = both[2];
       var rangesFound = d && d.results ? d.results.bindings.length : null;
       var have = {};
       RANGES.forEach(function (r) { have[r.name.toLowerCase()] = true; });
@@ -11640,17 +11721,23 @@ try {
       // listings are never touched. Private/closed listings keep
       // no tone, same rule as in-app listings.
       var freshReps = [], repsMatched = 0;
-      if (Array.isArray(repData)) {
+      var freshGmrs = [], gmrsMatched = 0;
+      if (Array.isArray(repData) || Array.isArray(gmrsData)) {
+        // Replacement is per band: a ham success must not wipe
+        // downloaded GMRS (or the reverse) when the other failed.
         var kept = REPEATERS.filter(function (r) {
-          return r.src !== "dl" ||
-            MR.haversineMi(me.lat, me.lon, r.lat, r.lon) > MAX_MI;
+          if (r.src !== "dl") return true;
+          if (MR.haversineMi(me.lat, me.lon, r.lat, r.lon) > MAX_MI)
+            return true;
+          return !(r.band === "ham" ? Array.isArray(repData)
+                                    : Array.isArray(gmrsData));
         });
         var repHave = {};
         kept.forEach(function (r) {
           repHave[r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" +
             r.lon.toFixed(3)] = true;
         });
-        repData.forEach(function (x) {
+        (Array.isArray(repData) ? repData : []).forEach(function (x) {
           if (!x || x.operational !== 1 || !x.frequency ||
               x.latitude == null || x.longitude == null) return;
           var lat = Math.round(x.latitude * 10000) / 10000;
@@ -11674,11 +11761,40 @@ try {
             access: open ? "open" : "private",
             lat: lat, lon: lon, range: null, src: "dl" });
         });
-        REPEATERS = kept.concat(freshReps);
+        if (Array.isArray(gmrsData)) {
+          // Dedupe against in-app GMRS by owner+freq near the pin
+          // (downloaded pins are distance/direction approx, so
+          // exact-coordinate keys would duplicate western sites).
+          var bundledGmrs = kept.filter(function (r) {
+            return r.band === "GMRS" && r.src !== "dl";
+          });
+          gmrsData.forEach(function (x) {
+            if (!x || !x.freq || x.lat == null || x.lon == null) return;
+            if (MR.haversineMi(me.lat, me.lon, x.lat, x.lon) > MAX_MI + 5)
+              return;
+            gmrsMatched++;
+            var dup = bundledGmrs.some(function (r) {
+              return r.freq === x.freq && r.call && r.call === x.call &&
+                MR.haversineMi(r.lat, r.lon, x.lat, x.lon) <= 30;
+            });
+            var k = "GMRS|" + x.freq + "|" + x.call + "|" + x.loc;
+            if (dup || repHave[k]) return;
+            repHave[k] = true;
+            var open = x.use === "OPEN";
+            var tone = open && x.tone && x.tone !== "/" ? x.tone : "";
+            freshGmrs.push({ band: "GMRS", freq: x.freq, tone: tone,
+              loc: x.loc || "", county: x.county || "",
+              state: x.state || "", call: x.call || "", modes: "FM",
+              use: open ? "OPEN" : "CLOSED",
+              access: open ? "open" : "private",
+              lat: x.lat, lon: x.lon, range: null, src: "dl" });
+          });
+        }
+        REPEATERS = kept.concat(freshReps, freshGmrs);
         try {
           localStorage.setItem("mr-downloaded-repeaters", JSON.stringify(
             kept.filter(function (r) { return r.src === "dl"; })
-              .concat(freshReps)));
+              .concat(freshReps, freshGmrs)));
         } catch (e) { }
       }
       lastListKey = "";
@@ -11689,6 +11805,10 @@ try {
         (Array.isArray(repData)
           ? (repsMatched === 0 ? "none listed within " + MAX_MI + " mi"
              : freshReps.length + " downloaded")
+          : "couldn't download") + "; GMRS repeaters: " +
+        (Array.isArray(gmrsData)
+          ? (gmrsMatched === 0 ? "none listed within " + MAX_MI + " mi"
+             : freshGmrs.length + " downloaded")
           : "couldn't download") + ")");
       var urls = tilesForArea(me.lat, me.lon, 60);
       var done = 0, failed = 0;
@@ -11698,12 +11818,15 @@ try {
         areas.push({ label: label, lat: me.lat, lon: me.lon,
           ranges: fresh.length, repeaters: freshReps.length,
           rangesFound: rangesFound, repsOk: Array.isArray(repData),
+          gmrsOk: Array.isArray(gmrsData), gmrs: freshGmrs.length,
           tiles: done, t: Date.now() });
         localStorage.setItem("mr-areas", JSON.stringify(areas));
         renderAreas(updateDoneMessage({
           rangesFound: rangesFound, freshRanges: fresh.length,
           repsOk: Array.isArray(repData), repsWeb: repsWeb,
           repsMatched: repsMatched, freshReps: freshReps.length,
+          gmrsOk: Array.isArray(gmrsData), gmrsWeb: gmrsWeb,
+          gmrsMatched: gmrsMatched, freshGmrs: freshGmrs.length,
           tiles: done, tilesFailed: failed }));
         // Radio info for the downloaded area shows right away,
         // without leaving Test Loc.
@@ -11791,13 +11914,13 @@ try {
         if (d < nearestRep) nearestRep = d;
       });
       if (nearestRep > MAX_MI &&
-          !(showHam && checked.some(function (a) { return a.repsOk; }))) {
-        setBanner("coverage", showHam
-          ? "No repeaters listed near here yet — tap ⬇ Update Data " +
-            "with signal to download repeaters around your " +
-            "selected location."
-          : "No GMRS repeaters listed near here — GMRS listings " +
-            "in the app cover AZ, CA, NV, UT, NM and CO.");
+          !checked.some(function (a) {
+            return (!showHam || a.repsOk) && (!showGmrs || a.gmrsOk);
+          })) {
+        setBanner("coverage",
+          "No repeaters listed near here yet — tap ⬇ Update Data " +
+          "with signal to download repeaters around your " +
+          "selected location.");
         return;
       }
     }
