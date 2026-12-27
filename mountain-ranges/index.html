@@ -67,9 +67,19 @@
   .rangeRow .nm { font-weight: 700; font-size: 16px; }
   .rangeRow .meta { font-size: 13px; color: #9aa0a6; white-space: nowrap; text-align: right; }
   .rangeRow .off { color: #fdd663; font-weight: 700; }
-  #banner { display: none; margin: 0 14px 6px; padding: 9px 12px; border-radius: 10px;
-    background: #4a3800; color: #fdd663; font-size: 13px; }
-  #banner.show { display: block; }
+  /* Notification banner: absolute overlay on the map, bottom-anchored.
+     It must NEVER sit in the page flow — display:none/block there
+     resized the map and bumped the whole screen on every cache
+     progress update (Bob, Dec 26). Show/hide is opacity only, taps
+     pass through, and height changes grow upward over the map
+     without moving any content. */
+  #banner { position: absolute; left: 10px; right: 112px; bottom: 26px; z-index: 6;
+    margin: 0; padding: 9px 12px; border-radius: 10px;
+    background: rgba(74,56,0,.94); color: #fdd663; font-size: 13px;
+    box-shadow: 0 1px 5px rgba(0,0,0,.4); pointer-events: none;
+    opacity: 0; visibility: hidden;
+    transition: opacity .18s ease, visibility 0s linear .18s; }
+  #banner.show { opacity: 1; visibility: visible; transition: opacity .18s ease; }
   .overlay { position: fixed; inset: 0; background: rgba(10,11,12,.97); z-index: 10;
     display: none; flex-direction: column; padding: 18px; overflow-y: auto; touch-action: pan-y; }
   .overlay.show { display: flex; }
@@ -87,10 +97,9 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v13</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v14</span></div>
   <div class="status" id="status">starting…</div>
 </header>
-<div id="banner"></div>
 <div id="compassWrap">
   <canvas id="compassTape" height="40"></canvas>
   <div id="compassNeedle"></div>
@@ -109,6 +118,7 @@
     <button id="testLocBtn" aria-label="Deactivate test location and return to actual GPS location" title="Deactivate test location, return to actual GPS">✕ Test Loc</button>
   </div>
   <div id="attrib">© OpenStreetMap contributors</div>
+  <div id="banner"></div>
 </div>
 <div id="listHead">
   <div class="lbl" id="listLbl">Ranges in the direction you're facing:</div>
@@ -10440,6 +10450,31 @@ try {
   var $ = function (id) { return document.getElementById(id); };
   var statusEl = $("status"), bannerEl = $("banner");
 
+  // ---------- notification banner (single owner) ----------
+  // Three sources share the banner by priority: cache download
+  // progress > status warning > coverage hint. Each source owns
+  // only its slot, so the per-heading updateStatus() can no longer
+  // wipe a cache progress message (the old code set banner text
+  // directly there, so compass updates and tile batches fought —
+  // banner flashing on/off and bumping the layout each time).
+  // Text/visibility mutate only when the shown message changes.
+  var bannerSlots = { cache: "", warn: "", coverage: "" };
+  var bannerShown = "";
+  function renderBanner() {
+    var msg = bannerSlots.cache || bannerSlots.warn ||
+      bannerSlots.coverage || "";
+    if (msg === bannerShown) return;
+    bannerShown = msg;
+    if (msg) bannerEl.textContent = msg; // keep old text while fading out
+    bannerEl.classList.toggle("show", !!msg);
+  }
+  function setBanner(slot, msg) {
+    msg = msg || "";
+    if (bannerSlots[slot] === msg) return;
+    bannerSlots[slot] = msg;
+    renderBanner();
+  }
+
   var gps = null, gpsErr = "";
   // Test (simulated) location, set by double-tapping the map (Bob,
   // Dec 26). Position is simulated; compass heading stays live.
@@ -10507,7 +10542,8 @@ try {
     if (testPos) parts.push("🧪 Test Loc");
     parts.push(gps ? "GPS ±" + Math.round(gps.acc) + " m" : (gpsErr || "GPS searching…"));
     parts.push(heading == null ? "compass —" : "compass " + accLabel());
-    statusEl.textContent = parts.join(" · ");
+    var statusText = parts.join(" · ");
+    if (statusEl.textContent !== statusText) statusEl.textContent = statusText;
     var warn = "";
     if (gpsErr === "location permission denied")
       warn = "Location permission is off — allow it in Android Settings → Apps → Mountain Ranges → Permissions.";
@@ -10515,8 +10551,7 @@ try {
       warn = "Compass accuracy is " + accLabel() + " — tap Calibrate and wave a figure-8.";
     else if (heading == null)
       warn = "No compass data yet. If this stays, the heading sensor isn't reporting.";
-    bannerEl.textContent = warn;
-    bannerEl.classList.toggle("show", !!warn);
+    setBanner("warn", warn);
   }
 
   // ---------- GPS ----------
@@ -10545,7 +10580,7 @@ try {
     center = { lat: lat, lon: lon };
     syncTestLocUi();
     lastListKey = "";
-    updateStatus(); refreshList(); drawMap();
+    updateStatus(); refreshList(); drawMap(); coverageCheck();
   }
   function clearTestPos() {
     if (!testPos) return;
@@ -10553,7 +10588,7 @@ try {
     syncTestLocUi();
     if (gps) center = { lat: gps.lat, lon: gps.lon };
     lastListKey = "";
-    updateStatus(); refreshList(); drawMap();
+    updateStatus(); refreshList(); drawMap(); coverageCheck();
   }
   function syncTestLocUi() {
     $("testLocChip").classList.toggle("show", !!testPos);
@@ -10668,15 +10703,21 @@ try {
       ctx.lineTo(mp.x + R * Math.cos(ah), mp.y + R * Math.sin(ah)); ctx.stroke();
       ctx.setLineDash([]);
     }
-    // range markers: all within MAX_MI, in-cone highlighted
+    // Range markers: everything in the viewport, in-cone highlighted.
+    // NOT culled to MAX_MI from my position — panning to / testing
+    // another location must show that area's ranges and radio info
+    // (Bob, Dec 26: "Testing other locations doesn't seem to load
+    // any radio info"). The cone/list still use MAX_MI from myPos.
+    // Margin is the half-diagonal so heading-up rotation can't
+    // cull a marker that rotates into view.
+    var viewMargin = Math.hypot(s.w, s.h) / 2 + 40;
     markerPx = [];
     var inConeNames = {};
     coneList.forEach(function (e) { inConeNames[e.range.name] = true; });
     RANGES.forEach(function (r) {
-      var dist = MR.haversineMi(me.lat, me.lon, r.lat, r.lon);
-      if (dist > MAX_MI) return;
       var p = toPx(r.lat, r.lon);
-      if (p.x < -40 || p.x > s.w + 40 || p.y < -40 || p.y > s.h + 40) return;
+      if (Math.abs(p.x - s.w / 2) > viewMargin ||
+          Math.abs(p.y - s.h / 2) > viewMargin) return;
       var hot = !!inConeNames[r.name];
       var isSel = selected && selected.name === r.name;
       ctx.fillStyle = isSel ? "#c62828" : hot ? "#5d4037" : "rgba(93,64,55,.45)";
@@ -10703,10 +10744,9 @@ try {
     // Repeater antenna symbols: GMRS (red) and ham (purple) are
     // separate postings with separate toggles, counts, and tap targets.
     repPx = [];
-    var nearReps = REPEATERS.filter(function (rep) {
-      return MR.haversineMi(me.lat, me.lon, rep.lat, rep.lon) <= MAX_MI;
-    });
-    var postings = MR.sitePostings(nearReps, showGmrs, showHam);
+    // Antennas are viewport-based, like range markers above: any
+    // posting on screen draws, wherever my real/test position is.
+    var postings = MR.sitePostings(REPEATERS, showGmrs, showHam);
     var bandsAt = {};
     postings.forEach(function (g) {
       var k = g.lat.toFixed(3) + "," + g.lon.toFixed(3);
@@ -10714,7 +10754,8 @@ try {
     });
     postings.forEach(function (g) {
       var p = toPx(g.lat, g.lon);
-      if (p.x < -30 || p.x > s.w + 30 || p.y < -30 || p.y > s.h + 30) return;
+      if (Math.abs(p.x - s.w / 2) > viewMargin ||
+          Math.abs(p.y - s.h / 2) > viewMargin) return;
       var mixed = bandsAt[g.lat.toFixed(3) + "," + g.lon.toFixed(3)] > 1;
       var dx = mixed ? (g.band === "GMRS" ? -9 : 9) : 0;
       var color = g.band === "GMRS" ? "#c62828" : "#6a1b9a";
@@ -10992,7 +11033,7 @@ try {
   }
 
 
-  function repLine(rep) {
+  function repLine(rep, distMi) {
     // Private / membership repeaters are shown, tones never listed.
     var access = rep.access || (rep.use === "OPEN" ? "open" : "private");
     var tone = access === "open" && rep.tone && rep.tone !== "/"
@@ -11005,7 +11046,9 @@ try {
       (rep.call ? " · " + escapeHtml(rep.call) : "") + tone + use +
       "<br><span style='color:#9aa0a6;font-size:13px;'>" +
       escapeHtml(rep.loc) + (rep.county ? ", " + escapeHtml(rep.county) + " Co." : "") +
-      " " + rep.state + "</span></div>";
+      " " + rep.state +
+      (distMi != null ? " · " + distMi.toFixed(distMi < 10 ? 1 : 0) +
+        " mi from this range" : "") + "</span></div>";
   }
   var BAND_INFO = {
     GMRS: { title: "GMRS repeaters", color: "#e57373",
@@ -11013,16 +11056,22 @@ try {
     ham: { title: "Ham repeaters", color: "#ba68c8",
       note: "Amateur (ham) license + ham radio required." }
   };
-  function bandSectionHtml(band, reps) {
+  // items: repeaters, or {rep, distMi} for nearest-to-range lists.
+  function bandSectionHtml(band, items, titleOverride, emptyText) {
     var info = BAND_INFO[band];
-    var sorted = reps.slice().sort(function (a, b) {
-      return a.freq.localeCompare(b.freq);
+    var sorted = items.slice().sort(function (a, b) {
+      var ra = a.rep || a, rb = b.rep || b;
+      if (a.distMi != null && b.distMi != null) return a.distMi - b.distMi;
+      return ra.freq.localeCompare(rb.freq);
     });
     return "<div style='margin-top:14px;'><b style='color:" + info.color + ";'>📡 " +
-      info.title + " (" + reps.length + ")</b>" +
+      (titleOverride || info.title) + " (" + items.length + ")</b>" +
       "<div style='color:#9aa0a6;font-size:12px;'>" + info.note + "</div>" +
-      (reps.length ? sorted.map(repLine).join("")
-        : "<div style='padding:7px 0;color:#9aa0a6;'>None listed.</div>") +
+      (items.length ? sorted.map(function (it) {
+          return repLine(it.rep || it, it.distMi);
+        }).join("")
+        : "<div style='padding:7px 0;color:#9aa0a6;'>" +
+          (emptyText || "None listed.") + "</div>") +
       "</div>";
   }
   // Description listings match the radio layer selections (Bob,
@@ -11032,11 +11081,32 @@ try {
   function detailRepsHtml(r) {
     if (!showGmrs && !showHam) return "";
     var rangeReps = REPEATERS.filter(function (rep) { return rep.range === r.name; });
-    if (!rangeReps.length) return "";
     var split = MR.splitBands(rangeReps);
-    return "<div style='margin-top:16px;'><b>📡 Repeaters on this range</b>" +
-      (showGmrs ? bandSectionHtml("GMRS", split.GMRS) : "") +
-      (showHam ? bandSectionHtml("ham", split.ham) : "") +
+    // Only 65 of 380 bundled ranges have repeaters assigned to them,
+    // and downloaded ranges never do — the old code returned ""
+    // then, so testing other locations showed no radio info at all
+    // (Bob, Dec 26). Now each enabled band falls back to the
+    // nearest listings to this range, or says plainly that there
+    // are none in bundled coverage. Disabled band: no mention.
+    function section(band, assigned) {
+      if (assigned.length) return bandSectionHtml(band, assigned);
+      var near = REPEATERS.filter(function (rep) { return rep.band === band; })
+        .map(function (rep) {
+          return { rep: rep,
+            distMi: MR.haversineMi(r.lat, r.lon, rep.lat, rep.lon) };
+        })
+        .filter(function (it) { return it.distMi <= 60; })
+        .sort(function (a, b) { return a.distMi - b.distMi; })
+        .slice(0, 8);
+      return bandSectionHtml(band, near,
+        "Nearest " + BAND_INFO[band].title.toLowerCase(),
+        "None listed within 60 mi of this range. Bundled radio " +
+        "coverage is AZ/CA/NV/UT/NM/CO.");
+    }
+    return "<div style='margin-top:16px;'><b>📡 Repeaters " +
+      (rangeReps.length ? "on this range" : "near this range") + "</b>" +
+      (showGmrs ? section("GMRS", split.GMRS) : "") +
+      (showHam ? section("ham", split.ham) : "") +
       "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
   }
   function renderDetailReps() {
@@ -11282,14 +11352,51 @@ try {
     try { return JSON.parse(localStorage.getItem("mr-areas") || "[]"); }
     catch (e) { return []; }
   }
+  // Cache progress arrives per 6-tile batch — far faster than a
+  // person reads. Coalesce to at most one display update per
+  // 600 ms (latest message wins); start/finish/fail show at once.
+  var areaProgressAt = 0, areaProgressTimer = null, areaProgressPending = "";
+  var bannerClearTimer = null;
   function renderAreas(msg) {
-    $("areaStatus").textContent = msg || "";
-    if (msg && !$("areaOverlay").classList.contains("show")) {
-      bannerEl.textContent = msg;
-      bannerEl.classList.add("show");
-      if (/^Done:|^Download failed/.test(msg))
-        setTimeout(function () { updateStatus(); }, 6000);
+    var isProgress = /^Downloading map tiles… \d+ \//.test(msg || "");
+    if (isProgress) {
+      var wait = 600 - (Date.now() - areaProgressAt);
+      if (wait > 0) {
+        areaProgressPending = msg;
+        if (!areaProgressTimer) areaProgressTimer = setTimeout(function () {
+          areaProgressTimer = null;
+          var pending = areaProgressPending; areaProgressPending = "";
+          if (pending) renderAreas(pending);
+        }, wait);
+        return;
+      }
+      areaProgressAt = Date.now();
+    } else if (msg) {
+      // A start/finish/fail message supersedes any queued progress.
+      if (areaProgressTimer) { clearTimeout(areaProgressTimer); areaProgressTimer = null; }
+      areaProgressPending = "";
     }
+    var status = $("areaStatus");
+    if (status.textContent !== (msg || "")) status.textContent = msg || "";
+    if (msg) {
+      // Cache messages own the banner's cache slot even while the
+      // areas overlay is open (banner sits under it), so closing
+      // the overlay mid-download reveals steady progress, and
+      // heading/status updates can't wipe it.
+      var isCache = /^(Downloading|Got |Done:|Download failed)/.test(msg);
+      if (isCache || !$("areaOverlay").classList.contains("show")) {
+        if (bannerClearTimer) { clearTimeout(bannerClearTimer); bannerClearTimer = null; }
+        setBanner("cache", msg);
+        if (/^Done:|^Download failed|^Deleted\./.test(msg))
+          bannerClearTimer = setTimeout(function () {
+            bannerClearTimer = null;
+            setBanner("cache", ""); // falls back to warn/coverage, no bump
+          }, 6000);
+      }
+    }
+    // The saved-areas list only changes on finish/delete/open —
+    // rebuilding it per progress batch just churns the DOM.
+    if (isProgress || !$("areaOverlay").classList.contains("show")) return;
     var list = $("areaList");
     list.innerHTML = "";
     var areas = savedAreas();
@@ -11327,7 +11434,10 @@ try {
     }
     return urls;
   }
+  var areaDownloading = false;
   function downloadArea() {
+    if (areaDownloading) return; // one download at a time — no stacked progress
+    areaDownloading = true;
     var me = myPos();
     var label = me.lat.toFixed(2) + ", " + me.lon.toFixed(2);
     renderAreas("Downloading ranges near " + label + "…");
@@ -11365,6 +11475,7 @@ try {
       var urls = tilesForArea(me.lat, me.lon, 60);
       var done = 0, failed = 0;
       var finish = function () {
+        areaDownloading = false;
         var areas = savedAreas();
         areas.push({ label: label, lat: me.lat, lon: me.lon,
           ranges: fresh.length, tiles: done, t: Date.now() });
@@ -11397,6 +11508,7 @@ try {
       });
     })
     .catch(function (e) {
+      areaDownloading = false;
       renderAreas("Download failed (" + e.message + "). Needs a data connection — try again with signal.");
     });
   }
@@ -11421,7 +11533,9 @@ try {
   });
   $("areaDownload").addEventListener("click", downloadArea);
 
-  // Coverage hint: far from every known range -> suggest download.
+  // Coverage hint: far from every known range -> suggest download;
+  // far from every bundled repeater -> say so instead of silently
+  // showing no radio info (test locations outside AZ/CA/NV/UT/NM/CO).
   function coverageCheck() {
     var me = myPos();
     var nearest = 1e9;
@@ -11429,10 +11543,27 @@ try {
       var d = MR.haversineMi(me.lat, me.lon, r.lat, r.lon);
       if (d < nearest) nearest = d;
     });
-    if (nearest > MAX_MI && !bannerEl.classList.contains("show")) {
-      bannerEl.textContent = "Outside downloaded coverage — tap ⬇ Cache area with signal to download ranges and map for here.";
-      bannerEl.classList.add("show");
+    if (nearest > MAX_MI) {
+      setBanner("coverage",
+        "Outside downloaded coverage — tap ⬇ Cache area with signal to download ranges and map for here.");
+      return;
     }
+    if (showGmrs || showHam) {
+      var nearestRep = 1e9;
+      REPEATERS.forEach(function (rep) {
+        if ((rep.band === "GMRS" && !showGmrs) ||
+            (rep.band === "ham" && !showHam)) return;
+        var d = MR.haversineMi(me.lat, me.lon, rep.lat, rep.lon);
+        if (d < nearestRep) nearestRep = d;
+      });
+      if (nearestRep > MAX_MI) {
+        setBanner("coverage",
+          "No bundled repeater listings within " + MAX_MI +
+          " mi of here — bundled radio coverage is AZ/CA/NV/UT/NM/CO.");
+        return;
+      }
+    }
+    setBanner("coverage", "");
   }
   setInterval(coverageCheck, 30000);
 
