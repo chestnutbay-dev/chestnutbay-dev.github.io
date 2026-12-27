@@ -45,6 +45,16 @@
   .mapBtns button.bandBtn.on { opacity: 1; filter: none; }
   .mapBtns button.bandBtn.gmrs.on { background: #c62828; color: #fff; }
   .mapBtns button.bandBtn.ham.on { background: #6a1b9a; color: #fff; }
+  /* Test (simulated) location: amber, unmistakable, never confused
+     with the blue real-GPS marker. */
+  #testLocChip { position: absolute; left: 10px; top: 10px; display: none;
+    background: #f9a825; color: #3e2723; font-size: 13px; font-weight: 800;
+    padding: 6px 10px; border-radius: 9px; border: 1px solid rgba(0,0,0,.3);
+    box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  #testLocChip.show { display: block; }
+  .mapBtns button#testLocBtn { display: none; width: auto; padding: 0 10px;
+    font-size: 13px; background: #f9a825; color: #3e2723; }
+  .mapBtns button#testLocBtn.show { display: block; }
   #attrib { position: absolute; right: 6px; bottom: 4px; font-size: 10px; color: #5f6368;
     background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 4px; }
   #listHead { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px 2px; }
@@ -77,7 +87,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v11</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v12</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="banner"></div>
@@ -88,6 +98,7 @@
 </div>
 <div id="mapWrap">
   <canvas id="map"></canvas>
+  <div id="testLocChip">🧪 TEST LOCATION — not real GPS</div>
   <div class="mapBtns">
     <button id="northBtn" aria-label="Map orientation toggle" style="width:auto;padding:0 10px;font-size:13px;">Phone↑</button>
     <button id="zoomIn" aria-label="Zoom in">+</button>
@@ -95,6 +106,7 @@
     <button id="followBtn" class="on" aria-label="Center on me">◎</button>
     <button id="gmrsBtn" class="bandBtn gmrs on" aria-pressed="true" aria-label="Toggle GMRS repeater layer" title="GMRS repeater layer on/off (GMRS license + GMRS radio)">📡 GMRS</button>
     <button id="hamBtn" class="bandBtn ham on" aria-pressed="true" aria-label="Toggle ham repeater layer" title="Ham repeater layer on/off (amateur license + ham radio)">📡 Ham</button>
+    <button id="testLocBtn" aria-label="Deactivate test location and return to actual GPS location" title="Deactivate test location, return to actual GPS">✕ Test loc — use real GPS</button>
   </div>
   <div id="attrib">© OpenStreetMap contributors</div>
 </div>
@@ -10429,6 +10441,10 @@ try {
   var statusEl = $("status"), bannerEl = $("banner");
 
   var gps = null, gpsErr = "";
+  // Test (simulated) location, set by double-tapping the map (Bob,
+  // Dec 26). Position is simulated; compass heading stays live.
+  // Deliberately NOT persisted: a fresh start is always real GPS.
+  var testPos = null;
   var heading = null, headingAcc = 0, headingSmooth = null;
   var center = { lat: 33.3153, lon: -112.0585 }, zoom = 9, follow = true;
   var selected = null;
@@ -10488,6 +10504,7 @@ try {
   }
   function updateStatus() {
     var parts = [];
+    if (testPos) parts.push("🧪 TEST LOCATION");
     parts.push(gps ? "GPS ±" + Math.round(gps.acc) + " m" : (gpsErr || "GPS searching…"));
     parts.push(heading == null ? "compass —" : "compass " + accLabel());
     statusEl.textContent = parts.join(" · ");
@@ -10509,7 +10526,9 @@ try {
       gps = { lat: pos.coords.latitude, lon: pos.coords.longitude,
         acc: pos.coords.accuracy, t: Date.now() };
       gpsErr = "";
-      if (follow) center = { lat: gps.lat, lon: gps.lon };
+      // Real GPS keeps updating underneath, but never overrides an
+      // active test location.
+      if (follow && !testPos) center = { lat: gps.lat, lon: gps.lon };
       updateStatus(); refreshList(); drawMap();
     }, function (err) {
       gpsErr = err.code === 1 ? "location permission denied" :
@@ -10517,7 +10536,29 @@ try {
       updateStatus();
     }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
   }
-  function myPos() { return gps || center; }
+  // Every position-dependent feature (cone/list, distances,
+  // bearings, detail static maps, cache-area) goes through myPos,
+  // so test mode moves all of them together.
+  function myPos() { return testPos || gps || center; }
+  function setTestPos(lat, lon) {
+    testPos = { lat: lat, lon: lon };
+    center = { lat: lat, lon: lon };
+    syncTestLocUi();
+    lastListKey = "";
+    updateStatus(); refreshList(); drawMap();
+  }
+  function clearTestPos() {
+    if (!testPos) return;
+    testPos = null;
+    syncTestLocUi();
+    if (gps) center = { lat: gps.lat, lon: gps.lon };
+    lastListKey = "";
+    updateStatus(); refreshList(); drawMap();
+  }
+  function syncTestLocUi() {
+    $("testLocChip").classList.toggle("show", !!testPos);
+    $("testLocBtn").classList.toggle("show", !!testPos);
+  }
 
   // ---------- map ----------
   var mapCanvas = $("map"), mapCtx = mapCanvas.getContext("2d");
@@ -10566,6 +10607,7 @@ try {
   var markerPx = [];
   var repPx = [];
   var lastRot = 0, lastMp = { x: 0, y: 0 };
+  var lastView = null; // projection of last draw, for tap -> lat/lon
   function drawMap() {
     var s = fitCanvas(mapCanvas), ctx = mapCtx;
     ctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
@@ -10590,6 +10632,7 @@ try {
     // and turning both track around the same center point.
     var rot = (headingUp && headingSmooth != null) ? -headingSmooth * Math.PI / 180 : 0;
     lastRot = rot; lastMp = { x: s.w / 2, y: s.h / 2 };
+    lastView = { tz: tz, scaleF: scaleF, cx: c.x, cy: c.y, w: s.w, h: s.h };
     ctx.save();
     ctx.translate(s.w / 2, s.h / 2); ctx.rotate(rot); ctx.translate(-s.w / 2, -s.h / 2);
     for (var tx = x0; tx <= x1; tx++) {
@@ -10703,10 +10746,32 @@ try {
       // Tap target at this band's own antenna (offset rotated into map space).
       repPx.push({ x: p.x + dx * Math.cos(rot), y: p.y - dx * Math.sin(rot), group: g });
     });
-    // me (inside rotated space; pivot is screen center)
-    ctx.fillStyle = "#1565c0";
-    ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+    // me (inside rotated space; pivot is screen center). Real GPS =
+    // blue dot; test location = amber diamond + label, so the two
+    // can never be mistaken for each other.
+    if (testPos) {
+      ctx.save();
+      ctx.translate(mp.x, mp.y); ctx.rotate(-rot);
+      ctx.fillStyle = "#f9a825";
+      ctx.strokeStyle = "#3e2723"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -13); ctx.lineTo(11, 0); ctx.lineTo(0, 13); ctx.lineTo(-11, 0);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#3e2723";
+      ctx.beginPath(); ctx.arc(0, 0, 3, 0, 2 * Math.PI); ctx.fill();
+      ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
+      var tlabel = "Test location";
+      var ttw = ctx.measureText(tlabel).width;
+      ctx.fillStyle = "rgba(249,168,37,.92)";
+      ctx.fillRect(-ttw / 2 - 4, 15, ttw + 8, 15);
+      ctx.fillStyle = "#3e2723";
+      ctx.fillText(tlabel, 0, 26);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#1565c0";
+      ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+    }
     ctx.restore();
     // north indicator (rotates with heading-up map)
     if (headingSmooth != null) {
@@ -10733,6 +10798,8 @@ try {
     if (!prev) return;
     var ids = Object.keys(pointers);
     if (ids.length === 1) {
+      if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 12)
+        cancelPendingTap(); // it's a pan, not a tap
       var dx0 = e.clientX - prev.x, dy0 = e.clientY - prev.y;
       var cosp = Math.cos(-lastRot), sinp = Math.sin(-lastRot);
       var dx = dx0 * cosp - dy0 * sinp, dy = dx0 * sinp + dy0 * cosp;
@@ -10741,6 +10808,7 @@ try {
       center = MR.worldToLatLon(c.x - dx / scaleF, c.y - dy / scaleF, tz);
       setFollow(false);
     } else if (ids.length === 2) {
+      cancelPendingTap();
       var other = pointers[ids[0] === String(e.pointerId) ? ids[1] : ids[0]];
       var d0 = Math.hypot(prev.x - other.x, prev.y - other.y);
       var d1 = Math.hypot(e.clientX - other.x, e.clientY - other.y);
@@ -10749,40 +10817,83 @@ try {
     pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
     drawMap();
   });
+  // Tap handling: single tap selects a range/antenna posting;
+  // double-tap anywhere sets the test (simulated) location there
+  // (Bob, Dec 26). There is no double-tap zoom to conflict with —
+  // zoom is pinch + buttons. Single-tap selection waits out the
+  // double-tap window so the first tap of a double never opens a
+  // detail; drag/pinch cancel a pending tap.
+  var pendingTap = null, pendingTapTimer = null;
+  function tapToMapPx(e) {
+    var rect = mapCanvas.getBoundingClientRect();
+    var x = e.clientX - rect.left, y = e.clientY - rect.top;
+    // inverse-rotate tap into map space
+    var dxr = x - lastMp.x, dyr = y - lastMp.y;
+    var cosr = Math.cos(-lastRot), sinr = Math.sin(-lastRot);
+    return { x: lastMp.x + dxr * cosr - dyr * sinr,
+             y: lastMp.y + dxr * sinr + dyr * cosr };
+  }
+  function selectAt(p) {
+    var best = null, bestD = 34;
+    markerPx.forEach(function (m) {
+      var d = Math.hypot(m.x - p.x, m.y - p.y);
+      if (d < bestD) { bestD = d; best = m.range; }
+    });
+    var bestRep = null, bestRepD = 30;
+    repPx.forEach(function (m) {
+      var d = Math.hypot(m.x - p.x, m.y - p.y);
+      if (d < bestRepD) { bestRepD = d; bestRep = m.group; }
+    });
+    if (bestRep && bestRepD <= bestD) openRepeaters(bestRep);
+    else if (best) openDetail(best);
+  }
+  function doubleTapAt(p) {
+    if (!lastView) return;
+    var wx = lastView.cx + (p.x - lastView.w / 2) / lastView.scaleF;
+    var wy = lastView.cy + (p.y - lastView.h / 2) / lastView.scaleF;
+    var ll = MR.worldToLatLon(wx, wy, lastView.tz);
+    ll.lat = Math.max(-85, Math.min(85, ll.lat));
+    ll.lon = ((ll.lon + 540) % 360) - 180;
+    setTestPos(ll.lat, ll.lon);
+  }
+  function cancelPendingTap() {
+    if (pendingTapTimer) clearTimeout(pendingTapTimer);
+    pendingTapTimer = null; pendingTap = null;
+  }
   function endPointer(e) {
     delete pointers[e.pointerId];
     if (downAt && Date.now() - downAt.t < 350 &&
         Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 12) {
-      var rect = mapCanvas.getBoundingClientRect();
-      var x = e.clientX - rect.left, y = e.clientY - rect.top;
-      // inverse-rotate tap into map space
-      var dxr = x - lastMp.x, dyr = y - lastMp.y;
-      var cosr = Math.cos(-lastRot), sinr = Math.sin(-lastRot);
-      x = lastMp.x + dxr * cosr - dyr * sinr;
-      y = lastMp.y + dxr * sinr + dyr * cosr;
-      var best = null, bestD = 34;
-      markerPx.forEach(function (m) {
-        var d = Math.hypot(m.x - x, m.y - y);
-        if (d < bestD) { bestD = d; best = m.range; }
-      });
-      var bestRep = null, bestRepD = 30;
-      repPx.forEach(function (m) {
-        var d = Math.hypot(m.x - x, m.y - y);
-        if (d < bestRepD) { bestRepD = d; bestRep = m.group; }
-      });
-      if (bestRep && bestRepD <= bestD) openRepeaters(bestRep);
-      else if (best) openDetail(best);
+      var p = tapToMapPx(e), now = Date.now();
+      if (pendingTap && now - pendingTap.t < 400 &&
+          Math.hypot(p.x - pendingTap.x, p.y - pendingTap.y) < 40) {
+        cancelPendingTap();
+        doubleTapAt(p);
+      } else {
+        cancelPendingTap();
+        pendingTap = { x: p.x, y: p.y, t: now };
+        pendingTapTimer = setTimeout(function () {
+          var pt = pendingTap;
+          cancelPendingTap();
+          if (pt) selectAt(pt);
+        }, 400);
+      }
     }
     downAt = null;
   }
   mapCanvas.addEventListener("pointerup", endPointer);
-  mapCanvas.addEventListener("pointercancel", function (e) { delete pointers[e.pointerId]; downAt = null; });
+  mapCanvas.addEventListener("pointercancel", function (e) {
+    delete pointers[e.pointerId]; downAt = null; cancelPendingTap();
+  });
   function setFollow(on) {
     follow = on;
     $("followBtn").classList.toggle("on", on);
-    if (on && gps) { center = { lat: gps.lat, lon: gps.lon }; drawMap(); }
+    if (on) { var p = myPos(); center = { lat: p.lat, lon: p.lon }; drawMap(); }
   }
   $("followBtn").addEventListener("click", function () { setFollow(!follow); });
+  // Deactivate test location, return to actual GPS position.
+  $("testLocBtn").addEventListener("click", clearTestPos);
+  syncTestLocUi();
   function syncNorthBtn() {
     $("northBtn").textContent = headingUp ? "Phone↑" : "North↑";
     $("northBtn").classList.toggle("on", headingUp);
@@ -10802,15 +10913,26 @@ try {
     $("hamBtn").classList.toggle("on", showHam);
     $("hamBtn").setAttribute("aria-pressed", showHam ? "true" : "false");
   }
+  function bandToggled() {
+    syncBandBtns(); drawMap();
+    // Text listings follow the layer selection immediately, even
+    // if a detail/posting is already open.
+    renderDetailReps();
+    if (repGroup && ((repGroup.band === "GMRS" && !showGmrs) ||
+        (repGroup.band === "ham" && !showHam))) {
+      repGroup = null;
+      $("repOverlay").classList.remove("show");
+    }
+  }
   $("gmrsBtn").addEventListener("click", function () {
     showGmrs = !showGmrs;
     localStorage.setItem("mr-show-gmrs", showGmrs ? "1" : "0");
-    syncBandBtns(); drawMap();
+    bandToggled();
   });
   $("hamBtn").addEventListener("click", function () {
     showHam = !showHam;
     localStorage.setItem("mr-show-ham", showHam ? "1" : "0");
-    syncBandBtns(); drawMap();
+    bandToggled();
   });
   syncBandBtns();
   syncNorthBtn();
@@ -10824,7 +10946,7 @@ try {
     var h = headingSmooth == null ? 0 : headingSmooth;
     coneList = MR.inCone(RANGES, me.lat, me.lon, h, CONE_HALF, MAX_MI);
     var key = coneList.map(function (e) { return e.range.name; }).join("|") +
-      "@" + Math.round(h / 5);
+      "@" + Math.round(h / 5) + (headingSmooth == null ? "|noheading" : "");
     if (key === lastListKey) return;
     lastListKey = key;
     var list = $("rangeList");
@@ -10903,8 +11025,28 @@ try {
         : "<div style='padding:7px 0;color:#9aa0a6;'>None listed.</div>") +
       "</div>";
   }
+  // Description listings match the radio layer selections (Bob,
+  // Dec 26): a disabled band contributes nothing anywhere in text —
+  // no section, no count, no mention. Both layers off = range
+  // detail is description/peaks only, no radio content at all.
+  function detailRepsHtml(r) {
+    if (!showGmrs && !showHam) return "";
+    var rangeReps = REPEATERS.filter(function (rep) { return rep.range === r.name; });
+    if (!rangeReps.length) return "";
+    var split = MR.splitBands(rangeReps);
+    return "<div style='margin-top:16px;'><b>📡 Repeaters on this range</b>" +
+      (showGmrs ? bandSectionHtml("GMRS", split.GMRS) : "") +
+      (showHam ? bandSectionHtml("ham", split.ham) : "") +
+      "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
+  }
+  function renderDetailReps() {
+    var el = $("detailReps");
+    if (el && selected) el.innerHTML = detailRepsHtml(selected);
+  }
+  var repGroup = null; // posting currently open, if any
   // Selecting a site selects ONE band's posting, never a merged list.
   function openRepeaters(group) {
+    repGroup = group;
     var me = myPos();
     var dist = MR.haversineMi(me.lat, me.lon, group.lat, group.lon);
     var brg = MR.bearingDeg(me.lat, me.lon, group.lat, group.lon);
@@ -10916,10 +11058,13 @@ try {
       (group.band === "GMRS" ? "GMRS" : "ham") + " repeater" +
       (group.reps.length > 1 ? "s" : "") + " · " +
       dist.toFixed(dist < 10 ? 1 : 0) + " mi · bearing " + Math.round(brg) +
-      "° " + MR.cardinal(brg) + " · " + info.note +
+      "° " + MR.cardinal(brg) + (testPos ? " from test location" : "") +
+      " · " + info.note +
       " Public listings.";
     var otherBand = group.band === "GMRS" ? "ham" : "GMRS";
-    var otherHere = REPEATERS.some(function (r) {
+    // Disabled band is not mentioned at all (Bob, Dec 26).
+    var otherOn = otherBand === "GMRS" ? showGmrs : showHam;
+    var otherHere = otherOn && REPEATERS.some(function (r) {
       return r.band === otherBand &&
         Math.abs(r.lat - group.lat) < 0.001 && Math.abs(r.lon - group.lon) < 0.001;
     });
@@ -10927,9 +11072,7 @@ try {
       (otherHere ? "<div style='color:#9aa0a6;font-size:13px;margin-top:12px;'>" +
         BAND_INFO[otherBand].title + " at this site are a separate posting — " +
         "tap the " + (otherBand === "GMRS" ? "red GMRS" : "purple ham") +
-        " antenna" + ((otherBand === "GMRS" ? showGmrs : showHam) ? "." :
-          " (turn the " + (otherBand === "GMRS" ? "GMRS" : "Ham") +
-          " layer on first).") + "</div>" : "");
+        " antenna.</div>" : "");
     $("repOverlay").classList.add("show");
     $("repScroll").scrollTop = 0;
     requestAnimationFrame(function () {
@@ -10939,6 +11082,7 @@ try {
     });
   }
   $("repClose").addEventListener("click", function () {
+    repGroup = null;
     $("repOverlay").classList.remove("show");
   });
 
@@ -10988,9 +11132,17 @@ try {
     ctx.strokeStyle = "#1565c0"; ctx.lineWidth = 2.5; ctx.setLineDash([7, 6]);
     ctx.beginPath(); ctx.moveTo(mp.x, mp.y); ctx.lineTo(rp.x, rp.y); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = "#1565c0";
-    ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+    if (testPos) {
+      ctx.fillStyle = "#f9a825"; ctx.strokeStyle = "#3e2723"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(mp.x, mp.y - 12); ctx.lineTo(mp.x + 10, mp.y);
+      ctx.lineTo(mp.x, mp.y + 12); ctx.lineTo(mp.x - 10, mp.y);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillStyle = "#1565c0";
+      ctx.beginPath(); ctx.arc(mp.x, mp.y, 8, 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+    }
     if (r.marker === "antenna") {
       ctx.fillStyle = r.color || "#d32f2f";
       ctx.beginPath(); ctx.arc(rp.x, rp.y, 12, 0, 2 * Math.PI); ctx.fill();
@@ -11017,10 +11169,12 @@ try {
     ctx.fillRect(rp.x - tw / 2 - 4, rp.y - 36, tw + 8, 17);
     ctx.fillStyle = "#3e2723";
     ctx.fillText(label, rp.x, rp.y - 23);
-    ctx.fillStyle = "rgba(255,255,255,.85)";
-    ctx.fillRect(mp.x - 22, mp.y + 11, 44, 16);
-    ctx.fillStyle = "#1565c0";
-    ctx.fillText("You", mp.x, mp.y + 24);
+    var meLabel = testPos ? "Test location" : "You";
+    var meTw = ctx.measureText(meLabel).width;
+    ctx.fillStyle = testPos ? "rgba(249,168,37,.92)" : "rgba(255,255,255,.85)";
+    ctx.fillRect(mp.x - meTw / 2 - 4, mp.y + 11, meTw + 8, 16);
+    ctx.fillStyle = testPos ? "#3e2723" : "#1565c0";
+    ctx.fillText(meLabel, mp.x, mp.y + 24);
   }
   function drawDetailMap(r) { drawStaticMap("detailMap", r); }
   function openDetail(r) {
@@ -11030,7 +11184,8 @@ try {
     var brg = MR.bearingDeg(me.lat, me.lon, r.lat, r.lon);
     $("detailName").textContent = r.name;
     $("detailSub").textContent = dist.toFixed(dist < 10 ? 1 : 0) + " mi away · bearing " +
-      Math.round(brg) + "° " + MR.cardinal(brg) + " from you" +
+      Math.round(brg) + "° " + MR.cardinal(brg) +
+      (testPos ? " from test location" : " from you") +
       (r.approx ? " · position approximate" : "");
     var peakLine = "";
     if (r.peak && r.peakFt) peakLine = "Highest peak: " + r.peak + " — " +
@@ -11038,17 +11193,7 @@ try {
     else if (r.peak) peakLine = "Highest peak: " + r.peak + ".\n\n";
     else if (r.peakFt) peakLine = "Highest point: " + r.peakFt.toLocaleString() + " ft.\n\n";
     $("detailDesc").textContent = peakLine + (r.desc || "No description available.");
-    var rangeReps = REPEATERS.filter(function (rep) { return rep.range === r.name; });
-    var repHtml = "";
-    if (rangeReps.length) {
-      var split = MR.splitBands(rangeReps);
-      repHtml = "<div style='margin-top:16px;'><b>📡 Repeaters on this range</b>" +
-        bandSectionHtml("GMRS", split.GMRS) +
-        bandSectionHtml("ham", split.ham) +
-        "<div style='color:#9aa0a6;font-size:12px;margin-top:6px;'>Public listings (RepeaterBook / USRepeaters / club pages). Private and members-only repeaters shown without tones. Verify access before transmitting.</div></div>";
-    }
-    var oldRep = $("detailReps");
-    if (oldRep) oldRep.innerHTML = repHtml;
+    renderDetailReps();
     if ((!r.desc || r.desc.length < 200) && navigator.onLine) {
       fetch("https://en.wikipedia.org/api/rest_v1/page/summary/" +
         encodeURIComponent(r.title.replace(/ /g, "_")))
@@ -11300,6 +11445,7 @@ try {
       var el = $(order[i]);
       if (el && el.classList.contains("show")) {
         el.classList.remove("show");
+        if (order[i] === "repOverlay") repGroup = null;
         if (order[i] === "calOverlay") {
           if (calAnim) cancelAnimationFrame(calAnim);
           updateStatus();
