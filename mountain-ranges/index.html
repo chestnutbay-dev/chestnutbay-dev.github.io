@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v20</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v21</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -10594,8 +10594,11 @@ try {
         acc: pos.coords.accuracy, t: Date.now() };
       gpsErr = "";
       // Real GPS keeps updating underneath, but never overrides an
-      // active test location.
-      if (follow && !testPos) center = { lat: gps.lat, lon: gps.lon };
+      // active test location, and never recenters mid-drag (a GPS
+      // fix between pointerdown and first move would yank the map
+      // out from under the finger).
+      if (follow && !testPos && !Object.keys(pointers).length)
+        center = { lat: gps.lat, lon: gps.lon };
       updateStatus(); refreshList(); drawMap();
     }, function (err) {
       gpsErr = err.code === 1 ? "location permission denied" :
@@ -10674,6 +10677,13 @@ try {
   var markerPx = [];
   var repPx = [];
   var lastRot = 0, lastMp = { x: 0, y: 0 };
+  // Map rotation frozen while a finger is down (see pointerdown):
+  // live compass updates otherwise rotate the map under the drag,
+  // so icons swing around screen center instead of tracking the
+  // finger (Bob, Dec 26: icons "wander around oddly" when moving
+  // the map locally). Heading tape/list/cone stay live; only the
+  // map rotation waits for pointer-up.
+  var panRot = null;
   var lastView = null; // projection of last draw, for tap -> lat/lon
   function drawMap() {
     var s = fitCanvas(mapCanvas), ctx = mapCtx;
@@ -10697,7 +10707,8 @@ try {
     // Heading-up: rotate the whole map around screen center so the
     // direction the phone points is straight up, not north. Panning
     // and turning both track around the same center point.
-    var rot = (headingUp && headingSmooth != null) ? -headingSmooth * Math.PI / 180 : 0;
+    var rot = panRot != null ? panRot :
+      (headingUp && headingSmooth != null) ? -headingSmooth * Math.PI / 180 : 0;
     lastRot = rot; lastMp = { x: s.w / 2, y: s.h / 2 };
     lastView = { tz: tz, scaleF: scaleF, cx: c.x, cy: c.y, w: s.w, h: s.h };
     ctx.save();
@@ -10781,15 +10792,21 @@ try {
     var postings = MR.sitePostings(REPEATERS, showGmrs, showHam);
     // Zoomed far out, hundreds of antenna glyphs merge into a solid
     // blob (Bob's Dec 26 screenshot). Below zoom 8, cluster postings
-    // per band into ~30px screen cells: one antenna + count badge.
+    // per band into ~30px cells: one antenna + count badge.
     // Tapping a cluster zooms in on it instead of opening a list.
+    // Cells are anchored to WORLD pixels, not screen pixels, and
+    // membership is computed before viewport culling (Bob, Dec 26:
+    // "radio icons seem to wander around oddly" when panning).
+    // Screen-anchored cells churned membership on every small pan,
+    // so cluster centroids jumped up to ~24px on a 3px drag instead
+    // of moving rigidly with the tiles. World-anchored membership
+    // is pan-invariant: a cluster's centroid is a fixed geographic
+    // point, culled by centroid in the draw loop below.
     if (zoom < 8) {
       var cells = {};
       postings.forEach(function (g) {
-        var p = toPx(g.lat, g.lon);
-        if (Math.abs(p.x - s.w / 2) > viewMargin ||
-            Math.abs(p.y - s.h / 2) > viewMargin) return;
-        var ck = g.band + "|" + Math.round(p.x / 30) + "," + Math.round(p.y / 30);
+        var wp = MR.latLonToWorld(g.lat, g.lon, tz);
+        var ck = g.band + "|" + Math.floor(wp.x / 30) + "," + Math.floor(wp.y / 30);
         if (!cells[ck]) cells[ck] = { lat: 0, lon: 0, band: g.band,
           reps: [], sites: 0, clusterSites: 0 };
         var c = cells[ck];
@@ -10885,6 +10902,7 @@ try {
   }
   var pointers = {}, downAt = null;
   mapCanvas.addEventListener("pointerdown", function (e) {
+    if (!Object.keys(pointers).length) panRot = lastRot; // freeze rotation for the drag
     pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
     downAt = { x: e.clientX, y: e.clientY, t: Date.now() };
     mapCanvas.setPointerCapture(e.pointerId);
@@ -10982,10 +11000,16 @@ try {
       }
     }
     downAt = null;
+    if (!Object.keys(pointers).length && panRot != null) {
+      panRot = null; drawMap(); // resume live heading rotation
+    }
   }
   mapCanvas.addEventListener("pointerup", endPointer);
   mapCanvas.addEventListener("pointercancel", function (e) {
     delete pointers[e.pointerId]; downAt = null; cancelPendingTap();
+    if (!Object.keys(pointers).length && panRot != null) {
+      panRot = null; drawMap();
+    }
   });
   function setFollow(on) {
     follow = on;
