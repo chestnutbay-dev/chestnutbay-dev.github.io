@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v18</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v19</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -11091,6 +11091,25 @@ try {
   }
 
 
+  // GMRS channel number for a frequency (Bob, Dec 26): main /
+  // repeater channels 15-22 on 462.550-462.725, interstitials
+  // 1-7 on 462.5625-462.7125, 8-14 on 467.5625-467.7125.
+  // Unknown frequency: no channel shown rather than a wrong one.
+  function gmrsChannel(freq) {
+    var f = parseFloat(freq);
+    if (!isFinite(f)) return null;
+    var table = [
+      [462.5625, 1], [462.5875, 2], [462.6125, 3], [462.6375, 4],
+      [462.6625, 5], [462.6875, 6], [462.7125, 7],
+      [467.5625, 8], [467.5875, 9], [467.6125, 10], [467.6375, 11],
+      [467.6625, 12], [467.6875, 13], [467.7125, 14],
+      [462.550, 15], [462.575, 16], [462.600, 17], [462.625, 18],
+      [462.650, 19], [462.675, 20], [462.700, 21], [462.725, 22]
+    ];
+    for (var i = 0; i < table.length; i++)
+      if (Math.abs(f - table[i][0]) < 0.0001) return table[i][1];
+    return null;
+  }
   function repLine(rep, distMi, distLabel) {
     // Private / membership repeaters are shown, tones never listed.
     var access = rep.access || (rep.use === "OPEN" ? "open" : "private");
@@ -11099,8 +11118,10 @@ try {
     var use = access === "membership" ? " · members only — tone not listed"
       : access === "private" ? " · private — tone not listed"
       : rep.band === "GMRS" ? " · open" : "";
+    var ch = rep.band === "GMRS" ? gmrsChannel(rep.freq) : null;
     return "<div style='padding:7px 0;border-bottom:1px solid #2a2c2f;'>" +
-      "<b>" + escapeHtml(rep.freq) + "</b>" +
+      "<b>" + (ch != null ? "Ch " + ch + " · " : "") +
+      escapeHtml(rep.freq) + "</b>" +
       (rep.call ? " · " + escapeHtml(rep.call) : "") +
       (rep.modes && rep.modes !== "FM" ? " · " + escapeHtml(rep.modes) : "") +
       tone + use +
