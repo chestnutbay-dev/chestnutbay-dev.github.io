@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v19</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v20</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -242,6 +242,31 @@ var MR = (function () {
     out.sort(function (a, b) { return a.distMi - b.distMi; });
     return out;
   }
+  // Repeater data validation (Bob, Dec 26, 2026: a downloaded
+  // Hearham entry showed "70.0000 - WO7T, Chandler, AZ" pinned at
+  // Flagstaff — an AllStar internet node whose source frequency is
+  // a dummy 70 MHz and whose city is the owner's, not the site's.
+  // Hearham also carries 0 / 900 / 10240 MHz placeholders and
+  // impossible coordinates). A listing is only ever shown if its
+  // frequency is inside a real US ham band (or the GMRS channels)
+  // and its coordinates are possible. Never guess a frequency.
+  var HAM_BANDS = [[28,29.7],[50,54],[144,148],[222,225],
+    [420,450],[902,928],[1240,1300]];
+  function validRepFreq(band, freqMHz) {
+    var f = parseFloat(freqMHz);
+    if (!isFinite(f)) return false;
+    if (band === "GMRS") return f >= 462.5 && f <= 467.8;
+    if (band !== "ham") return false;
+    for (var i = 0; i < HAM_BANDS.length; i++)
+      if (f >= HAM_BANDS[i][0] && f <= HAM_BANDS[i][1]) return true;
+    return false;
+  }
+  function validRep(r) {
+    return !!r && validRepFreq(r.band, r.freq) &&
+      isFinite(r.lat) && isFinite(r.lon) &&
+      r.lat >= -90 && r.lat <= 90 && r.lon >= -180 && r.lon <= 180 &&
+      !(r.lat === 0 && r.lon === 0);
+  }
   // GMRS and ham repeaters are distinct postings (different radios,
   // different licenses) — never merged in display, selection, or lists.
   function splitBands(reps) {
@@ -266,7 +291,8 @@ var MR = (function () {
   }
   return { haversineMi: haversineMi, bearingDeg: bearingDeg, angleDiff: angleDiff,
     cardinal: cardinal, latLonToWorld: latLonToWorld, worldToLatLon: worldToLatLon,
-    inCone: inCone, splitBands: splitBands, sitePostings: sitePostings };
+    inCone: inCone, splitBands: splitBands, sitePostings: sitePostings,
+    validRepFreq: validRepFreq, validRep: validRep };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MR;
 </script>
@@ -5344,20 +5370,6 @@ var REPEATERS = [
  },
  {
   "band": "ham",
-  "freq": "449.8500",
-  "tone": "",
-  "loc": "Las Vegas, Angel Peak",
-  "county": "Clark",
-  "state": "NV",
-  "call": "W7HEN",
-  "use": "OPEN",
-  "modes": "FM",
-  "lat": 36.32,
-  "lon": -115.58,
-  "range": "Spring Mountains"
- },
- {
-  "band": "ham",
   "freq": "449.9750",
   "tone": "CC 15",
   "loc": "Las Vegas, Hi Potosi Mtn",
@@ -8449,8 +8461,8 @@ var REPEATERS = [
   "use": "CLOSED",
   "access": "private",
   "modes": "FM",
-  "lat": 34.41,
-  "lon": -111.49,
+  "lat": 38.2,
+  "lon": -120.01,
   "range": null
  },
  {
@@ -9679,8 +9691,8 @@ var REPEATERS = [
   "use": "OPEN",
   "access": "open",
   "modes": "FM",
-  "lat": 40.98,
-  "lon": -111.89,
+  "lat": 36.73,
+  "lon": -108.22,
   "range": null
  },
  {
@@ -10440,6 +10452,14 @@ try {
   REPEATERS.forEach(function (r) {
     repHave[r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3)] = true;
   });
+  // Purge invalid downloaded listings already on the phone (e.g.
+  // the 70.0000 WO7T entry) so they vanish without a re-download.
+  var dlClean = dlReps.filter(function (r) { return MR.validRep(r); });
+  if (dlClean.length !== dlReps.length) {
+    try { localStorage.setItem("mr-downloaded-repeaters",
+      JSON.stringify(dlClean)); } catch (e) { }
+    dlReps = dlClean;
+  }
   dlReps.forEach(function (r) {
     var k = r.band + "|" + r.freq + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3);
     r.src = "dl"; // downloaded, not in-app: Update Data may replace it
@@ -11119,9 +11139,11 @@ try {
       : access === "private" ? " · private — tone not listed"
       : rep.band === "GMRS" ? " · open" : "";
     var ch = rep.band === "GMRS" ? gmrsChannel(rep.freq) : null;
+    var freqTxt = MR.validRepFreq(rep.band, rep.freq)
+      ? escapeHtml(rep.freq) : "frequency not listed";
     return "<div style='padding:7px 0;border-bottom:1px solid #2a2c2f;'>" +
       "<b>" + (ch != null ? "Ch " + ch + " · " : "") +
-      escapeHtml(rep.freq) + "</b>" +
+      freqTxt + "</b>" +
       (rep.call ? " · " + escapeHtml(rep.call) : "") +
       (rep.modes && rep.modes !== "FM" ? " · " + escapeHtml(rep.modes) : "") +
       tone + use +
@@ -11761,6 +11783,10 @@ try {
         (Array.isArray(repData) ? repData : []).forEach(function (x) {
           if (!x || x.operational !== 1 || !x.frequency ||
               x.latitude == null || x.longitude == null) return;
+          if (!MR.validRepFreq("ham", x.frequency / 1e6) ||
+              !isFinite(x.latitude) || !isFinite(x.longitude) ||
+              Math.abs(x.latitude) > 90 || Math.abs(x.longitude) > 180 ||
+              (x.latitude === 0 && x.longitude === 0)) return;
           var lat = Math.round(x.latitude * 10000) / 10000;
           var lon = Math.round(x.longitude * 10000) / 10000;
           if (MR.haversineMi(me.lat, me.lon, lat, lon) > MAX_MI) return;
@@ -11791,6 +11817,8 @@ try {
           });
           gmrsData.forEach(function (x) {
             if (!x || !x.freq || x.lat == null || x.lon == null) return;
+            if (!MR.validRep({ band: "GMRS", freq: x.freq,
+                  lat: x.lat, lon: x.lon })) return;
             if (MR.haversineMi(me.lat, me.lon, x.lat, x.lon) > MAX_MI + 5)
               return;
             gmrsMatched++;
