@@ -98,7 +98,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v26 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v27 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -181,7 +181,7 @@ THE MAP
 The blue dot is you. The pale blue wedge is the way your phone is pointing. The map turns as you turn, so what is in front of you is always at the top of the map. The red N arrow always points north, like a compass.
 
 THE LIST
-Under the map are the mountain ranges in front of you, closest one first. Tap a name to read about it: how far away it is, its tallest peak, and a short story about it. Tap a triangle on the map to open it too. A range you have opened turns blue, with a number showing how many times you opened it.
+Under the map are the mountain ranges in front of you, closest one first. Tap a name to read about it: how far away it is, its tallest peak, and a short story about it. Tap a triangle on the map to open it too. A range you have opened turns blue and keeps its name on the map.
 
 THE NUMBERS
 "18 mi" means the mountains are 18 miles away. "94°" is the compass direction. The strip at the top shows which way you are facing: N is north, E is east, S is south, W is west.
@@ -194,7 +194,7 @@ Phone↑ / North↑ — switch the map between "front of me at the top" and "nor
 
 THE BUTTONS UNDER THE MAP
 Update — download the mountains, radio towers and map pictures near you, so the app still works where there is no phone signal. The dashed blue circle on the map shows the saved area. Do this at home before a trip.
-Clear — erase everything you downloaded, and the blue tap counts. The mountains built into the app stay.
+Clear — erase everything you downloaded, and the blue opened ranges. The mountains built into the app stay.
 Calibrate — fix the compass. If the map points the wrong way, tap this and wave the phone in a slow figure-8, away from the car.
 ? — this help page.
 
@@ -11113,16 +11113,6 @@ try {
         ctx.fillText(r.name, 0, 0);
         ctx.restore();
       }
-      if (cnt) {
-        ctx.save(); ctx.translate(p.x + 10, p.y - 11); ctx.rotate(-rot);
-        ctx.fillStyle = "#1565c0";
-        ctx.beginPath(); ctx.arc(0, 0, 8, 0, 2 * Math.PI); ctx.fill();
-        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
-        ctx.fillStyle = "#fff"; ctx.font = "bold 10px system-ui";
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(String(cnt), 0, 0.5);
-        ctx.restore();
-      }
       markerPx.push({ x: p.x, y: p.y, range: r });
     });
     // Repeater antenna symbols: GMRS (red) and ham (purple) are
@@ -11492,9 +11482,7 @@ try {
       e.range.peakFt.toLocaleString() + " ft</div>" : "");
     var cnt = selCount(e.range);
     var nameHtml = cnt
-      ? "<span style='color:#64b5f6;'>" + escapeHtml(e.range.name) + "</span>" +
-        " <span style='background:#1565c0;color:#fff;border-radius:9px;" +
-        "padding:1px 7px;font-size:12px;font-weight:800;'>" + cnt + "</span>"
+      ? "<span style='color:#64b5f6;'>" + escapeHtml(e.range.name) + "</span>"
       : escapeHtml(e.range.name);
     row.innerHTML = "<div class='nm'>" + nameHtml + off + peakTxt + "</div>" +
       "<div class='meta'>" + e.distMi.toFixed(e.distMi < 10 ? 1 : 0) + " mi · " +
@@ -12455,8 +12443,8 @@ try {
   // lists rebuild from bundled data only.
   function clearCache() {
     if (!confirm("Clear all downloaded data? Ranges, repeaters, " +
-        "saved areas, radius rings, cached map tiles and range " +
-        "selection counts are removed. Built-in Southwest data " +
+        "saved areas, radius rings, cached map tiles and blue " +
+        "opened ranges are removed. Built-in Southwest data " +
         "stays.")) return;
     ["mr-downloaded-ranges", "mr-downloaded-repeaters", "mr-areas",
      "mr-sel-counts"]
