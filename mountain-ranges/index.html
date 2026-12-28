@@ -98,7 +98,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v25 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v26 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -181,7 +181,7 @@ THE MAP
 The blue dot is you. The pale blue wedge is the way your phone is pointing. The map turns as you turn, so what is in front of you is always at the top of the map. The red N arrow always points north, like a compass.
 
 THE LIST
-Under the map are the mountain ranges in front of you, closest one first. Tap a name to read about it: how far away it is, its tallest peak, and a short story about it. Tap a triangle on the map to open it too.
+Under the map are the mountain ranges in front of you, closest one first. Tap a name to read about it: how far away it is, its tallest peak, and a short story about it. Tap a triangle on the map to open it too. A range you have opened turns blue, with a number showing how many times you opened it.
 
 THE NUMBERS
 "18 mi" means the mountains are 18 miles away. "94°" is the compass direction. The strip at the top shows which way you are facing: N is north, E is east, S is south, W is west.
@@ -194,7 +194,7 @@ Phone↑ / North↑ — switch the map between "front of me at the top" and "nor
 
 THE BUTTONS UNDER THE MAP
 Update — download the mountains, radio towers and map pictures near you, so the app still works where there is no phone signal. The dashed blue circle on the map shows the saved area. Do this at home before a trip.
-Clear — erase everything you downloaded. The mountains built into the app stay.
+Clear — erase everything you downloaded, and the blue tap counts. The mountains built into the app stay.
 Calibrate — fix the compass. If the map points the wrong way, tap this and wave the phone in a slow figure-8, away from the car.
 ? — this help page.
 
@@ -11092,12 +11092,14 @@ try {
           Math.abs(p.y - s.h / 2) > viewMargin) return;
       var hot = inConeSet.has(r);
       var isSel = selected === r;
-      ctx.fillStyle = isSel ? "#c62828" : hot ? "#5d4037" : "rgba(93,64,55,.45)";
+      var cnt = selCount(r);
+      ctx.fillStyle = isSel ? "#c62828" : cnt ? "#1565c0" :
+        hot ? "#5d4037" : "rgba(93,64,55,.45)";
       ctx.beginPath();
       ctx.moveTo(p.x, p.y - 11); ctx.lineTo(p.x + 10, p.y + 7); ctx.lineTo(p.x - 10, p.y + 7);
       ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
-      if (hot || isSel) {
+      if (hot || isSel || cnt) { // counted ranges keep their name shown until Clear
         // Counter-rotate label so text stays upright/readable
         // whatever the map orientation.
         ctx.save();
@@ -11109,6 +11111,16 @@ try {
         ctx.fillRect(-tw / 2 - 3, -11, tw + 6, 14);
         ctx.fillStyle = "#3e2723";
         ctx.fillText(r.name, 0, 0);
+        ctx.restore();
+      }
+      if (cnt) {
+        ctx.save(); ctx.translate(p.x + 10, p.y - 11); ctx.rotate(-rot);
+        ctx.fillStyle = "#1565c0";
+        ctx.beginPath(); ctx.arc(0, 0, 8, 0, 2 * Math.PI); ctx.fill();
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = "#fff"; ctx.font = "bold 10px system-ui";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(cnt), 0, 0.5);
         ctx.restore();
       }
       markerPx.push({ x: p.x, y: p.y, range: r });
@@ -11478,7 +11490,13 @@ try {
       escapeHtml(e.range.peak) + (e.range.peakFt ? " · " + e.range.peakFt.toLocaleString() + " ft" : "") +
       "</div>" : (e.range.peakFt ? "<div style='font-size:12px;color:#9aa0a6;font-weight:400;'>High point " +
       e.range.peakFt.toLocaleString() + " ft</div>" : "");
-    row.innerHTML = "<div class='nm'>" + escapeHtml(e.range.name) + off + peakTxt + "</div>" +
+    var cnt = selCount(e.range);
+    var nameHtml = cnt
+      ? "<span style='color:#64b5f6;'>" + escapeHtml(e.range.name) + "</span>" +
+        " <span style='background:#1565c0;color:#fff;border-radius:9px;" +
+        "padding:1px 7px;font-size:12px;font-weight:800;'>" + cnt + "</span>"
+      : escapeHtml(e.range.name);
+    row.innerHTML = "<div class='nm'>" + nameHtml + off + peakTxt + "</div>" +
       "<div class='meta'>" + e.distMi.toFixed(e.distMi < 10 ? 1 : 0) + " mi · " +
       MR.cardinal(e.bearing) + " " + Math.round(e.bearing) + "°</div>";
     row.addEventListener("click", function () { openDetail(e.range); });
@@ -11764,8 +11782,24 @@ try {
     ctx.fillText(meLabel, mp.x, mp.y + 24);
   }
   function drawDetailMap(r) { drawStaticMap("detailMap", r); }
+  // Selection counts (Vickie, Dec 27): how many times each range
+  // has been tapped open. Blue name/triangle + count badge once
+  // selected; Clear wipes the counts with the downloaded data.
+  var selCounts = {};
+  try { selCounts = JSON.parse(localStorage.getItem("mr-sel-counts") || "{}"); }
+  catch (e) { selCounts = {}; }
+  function selKey(r) {
+    return r.name + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3);
+  }
+  function selCount(r) { return selCounts[selKey(r)] || 0; }
+  function bumpSelCount(r) {
+    selCounts[selKey(r)] = selCount(r) + 1;
+    try { localStorage.setItem("mr-sel-counts", JSON.stringify(selCounts)); }
+    catch (e) { }
+  }
   function openDetail(r) {
     selected = r;
+    bumpSelCount(r);
     var me = myPos();
     var dist = MR.haversineMi(me.lat, me.lon, r.lat, r.lon);
     var brg = MR.bearingDeg(me.lat, me.lon, r.lat, r.lon);
@@ -11819,6 +11853,7 @@ try {
   }
   $("detailClose").addEventListener("click", function () {
     $("detailOverlay").classList.remove("show");
+    refreshList(); drawMap(); // show the new blue count
   });
   $("detailWiki").addEventListener("click", function () {
     if (!selected || !selected.title) return;
@@ -12420,9 +12455,11 @@ try {
   // lists rebuild from bundled data only.
   function clearCache() {
     if (!confirm("Clear all downloaded data? Ranges, repeaters, " +
-        "saved areas, radius rings and cached map tiles are " +
-        "removed. Built-in Southwest data stays.")) return;
-    ["mr-downloaded-ranges", "mr-downloaded-repeaters", "mr-areas"]
+        "saved areas, radius rings, cached map tiles and range " +
+        "selection counts are removed. Built-in Southwest data " +
+        "stays.")) return;
+    ["mr-downloaded-ranges", "mr-downloaded-repeaters", "mr-areas",
+     "mr-sel-counts"]
       .forEach(function (k) {
         try { localStorage.removeItem(k); } catch (e) { }
       });
