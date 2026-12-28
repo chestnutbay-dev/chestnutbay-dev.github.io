@@ -57,9 +57,10 @@
   .mapBtns button#testLocBtn.show { display: block; }
   #attrib { position: absolute; right: 6px; bottom: 4px; font-size: 10px; color: #5f6368;
     background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 4px; }
-  #listHead { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px 2px; }
-  #listHead .lbl { font-size: 13px; color: #9aa0a6; }
-  #areaBtn, #calBtn { padding: 8px 14px; border-radius: 9px; border: 1px solid #3c4043;
+  #listHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 14px 2px; flex-wrap: nowrap; }
+  #listHead .btns { display: flex; gap: 6px; flex: 0 0 auto; }
+  #listHead .lbl { font-size: 13px; color: #9aa0a6; flex: 1 1 auto; min-width: 0; }
+  #areaBtn, #clearBtn, #calBtn, #helpBtn { padding: 8px 10px; white-space: nowrap; border-radius: 9px; border: 1px solid #3c4043;
     background: #1f2124; color: #e8eaed; font-size: 14px; font-weight: 700; }
   #rangeList { flex: 0 1 18%; min-height: 64px; overflow-y: auto; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); touch-action: pan-y; }
   .rangeRow { display: flex; justify-content: space-between; align-items: center; gap: 10px;
@@ -97,7 +98,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v24 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v25 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -121,8 +122,8 @@
   <div id="banner"></div>
 </div>
 <div id="listHead">
-  <div class="lbl" id="listLbl">Ranges in the direction you're facing:</div>
-  <span><button id="areaBtn" title="Download ranges, repeaters and map around your selected location. Long-press to manage downloaded areas.">Update</button> <button id="clearBtn" title="Remove all downloaded data, saved areas, radius rings and cached map tiles">Clear</button> <button id="calBtn">Calibrate</button></span>
+  <div class="lbl" id="listLbl"></div>
+  <span class="btns"><button id="areaBtn" title="Download ranges, repeaters and map around your selected location. Long-press to manage downloaded areas.">Update</button><button id="clearBtn" title="Remove all downloaded data, saved areas, radius rings and cached map tiles">Clear</button><button id="calBtn">Calibrate</button><button id="helpBtn" aria-label="Help">?</button></span>
 </div>
 <div id="rangeList"></div>
 
@@ -170,6 +171,38 @@
     <button id="areaClear">Clear</button>
     <button id="areaClose">Close</button>
   </div>
+</div>
+
+<div class="overlay" id="helpOverlay">
+  <h2>How to use Mountain Ranges</h2>
+  <div class="desc" style="white-space:pre-wrap;">Point your phone at the mountains you can see. The app tells you their names.
+
+THE MAP
+The blue dot is you. The pale blue wedge is the way your phone is pointing. The map turns as you turn, so what is in front of you is always at the top of the map. The red N arrow always points north, like a compass.
+
+THE LIST
+Under the map are the mountain ranges in front of you, closest one first. Tap a name to read about it: how far away it is, its tallest peak, and a short story about it. Tap a triangle on the map to open it too.
+
+THE NUMBERS
+"18 mi" means the mountains are 18 miles away. "94°" is the compass direction. The strip at the top shows which way you are facing: N is north, E is east, S is south, W is west.
+
+THE BUTTONS ON THE MAP
+Phone↑ / North↑ — switch the map between "front of me at the top" and "north at the top."
++ and − — zoom the map in and out.
+◎ — put yourself back in the middle of the map.
+📡 GMRS and 📡 Ham — show or hide radio towers. A radio tower on a mountaintop repeats radio signals so people far apart can talk to each other. Red ones are for GMRS radios, purple ones are for ham radios. Tap one to see its details. You do not need a radio to use this app — turn them off if they are in the way.
+
+THE BUTTONS UNDER THE MAP
+Update — download the mountains, radio towers and map pictures near you, so the app still works where there is no phone signal. The dashed blue circle on the map shows the saved area. Do this at home before a trip.
+Clear — erase everything you downloaded. The mountains built into the app stay.
+Calibrate — fix the compass. If the map points the wrong way, tap this and wave the phone in a slow figure-8, away from the car.
+? — this help page.
+
+TIPS
+Hold the phone flat, like a tray, for the best compass.
+Drag the map to look around. Pinch to zoom.
+If a mountain you see is not in the list, turn a little — the list only shows what is almost straight ahead.</div>
+  <div class="closeRow"><button id="helpClose">Close</button></div>
 </div>
 
 <div class="overlay" id="calOverlay">
@@ -11430,7 +11463,7 @@ try {
       }
       return;
     }
-    $("listLbl").textContent = "Within 10° of heading, closest first:";
+    $("listLbl").textContent = "";
     coneList.slice(0, 30).forEach(function (e) { list.appendChild(rowEl(e, true)); });
   }
   function rowEl(e, showOffset) {
@@ -11832,6 +11865,12 @@ try {
       calAnim = requestAnimationFrame(drawFig8);
     else calAnim = null;
   }
+  $("helpBtn").addEventListener("click", function () {
+    $("helpOverlay").classList.add("show");
+  });
+  $("helpClose").addEventListener("click", function () {
+    $("helpOverlay").classList.remove("show");
+  });
   $("calBtn").addEventListener("click", function () {
     var wasShown = $("calOverlay").classList.contains("show");
     $("calOverlay").classList.add("show");
