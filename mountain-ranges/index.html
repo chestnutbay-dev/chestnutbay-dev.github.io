@@ -52,6 +52,12 @@
     padding: 6px 10px; border-radius: 9px; border: 1px solid rgba(0,0,0,.3);
     box-shadow: 0 1px 4px rgba(0,0,0,.35); }
   #testLocChip.show { display: block; }
+  #modeToggle { position: absolute; left: 10px; bottom: 10px; z-index: 5;
+    display: flex; border-radius: 10px; overflow: hidden;
+    border: 1px solid rgba(0,0,0,.25); }
+  #modeToggle button { padding: 9px 14px; border: none; font-size: 13px;
+    font-weight: 700; background: rgba(255,255,255,.92); color: #5f6368; }
+  #modeToggle button.on { background: #1565c0; color: #fff; }
   .mapBtns button#testLocBtn { display: none; width: auto; padding: 0 10px;
     font-size: 13px; background: #f9a825; color: #3e2723; }
   .mapBtns button#testLocBtn.show { display: block; }
@@ -74,7 +80,7 @@
      progress update (Bob, Dec 26). Show/hide is opacity only, taps
      pass through, and height changes grow upward over the map
      without moving any content. */
-  #banner { position: absolute; left: 10px; right: 112px; bottom: 26px; z-index: 6;
+  #banner { position: absolute; left: 10px; right: 112px; bottom: 58px; z-index: 6;
     margin: 0; padding: 9px 12px; border-radius: 10px;
     background: rgba(74,56,0,.94); color: #fdd663; font-size: 13px;
     box-shadow: 0 1px 5px rgba(0,0,0,.4); pointer-events: none;
@@ -98,7 +104,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v27 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v28 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -117,6 +123,9 @@
     <button id="gmrsBtn" class="bandBtn gmrs on" aria-pressed="true" aria-label="Toggle GMRS repeater layer" title="GMRS repeater layer on/off (GMRS license + GMRS radio)">📡 GMRS</button>
     <button id="hamBtn" class="bandBtn ham on" aria-pressed="true" aria-label="Toggle ham repeater layer" title="Ham repeater layer on/off (amateur license + ham radio)">📡 Ham</button>
     <button id="testLocBtn" aria-label="Deactivate test location and return to actual GPS location" title="Deactivate test location, return to actual GPS">✕ Test Loc</button>
+  </div>
+  <div id="modeToggle" role="group" aria-label="Ranges or peaks">
+    <button id="modeRanges" class="on">Ranges</button><button id="modePeaks">Peaks</button>
   </div>
   <div id="attrib">© OpenStreetMap contributors</div>
   <div id="banner"></div>
@@ -10742,6 +10751,17 @@ try {
 (function () {
   "use strict";
   var CONE_HALF = 10, MAX_MI = 120, TILE_RADIUS_MI = 60;
+  // Peak mode (Bob, Dec 28): local peak identification. Peaks come
+  // from OpenStreetMap via Update (named natural=peak nodes with
+  // elevation; checked Dec 28: Tucson 49 named/47 elev within
+  // 30 km, Phoenix 30/28; Wikidata had 10/2, unusable). Reach 30 mi.
+  var PEAK_MAX_MI = 30;
+  var mode = localStorage.getItem("mr-mode") === "peaks" ? "peaks" : "ranges";
+  var PEAKS = [];
+  try { PEAKS = JSON.parse(localStorage.getItem("mr-downloaded-peaks") || "[]"); }
+  catch (e) { PEAKS = []; }
+  function activeSet() { return mode === "peaks" ? PEAKS : RANGES; }
+  function activeMaxMi() { return mode === "peaks" ? PEAK_MAX_MI : MAX_MI; }
   var $ = function (id) { return document.getElementById(id); };
   var statusEl = $("status"), bannerEl = $("banner");
 
@@ -11086,7 +11106,7 @@ try {
     // Identity, not name: same-name ranges (Black Mountains x3)
     // must not highlight/select each other.
     var inConeSet = new Set(coneList.map(function (e) { return e.range; }));
-    RANGES.forEach(function (r) {
+    activeSet().forEach(function (r) {
       var p = toPx(r.lat, r.lon);
       if (Math.abs(p.x - s.w / 2) > viewMargin ||
           Math.abs(p.y - s.h / 2) > viewMargin) return;
@@ -11427,11 +11447,11 @@ try {
   function refreshList() {
     var me = myPos();
     var h = headingSmooth == null ? 0 : headingSmooth;
-    coneList = MR.inCone(RANGES, me.lat, me.lon, h, CONE_HALF, MAX_MI);
+    coneList = MR.inCone(activeSet(), me.lat, me.lon, h, CONE_HALF, activeMaxMi());
     var key = coneList.map(function (e) { return e.range.name; }).join("|") +
       "@" + Math.round(h / 5) + (headingSmooth == null ? "|noheading" : "") +
       "|" + me.lat.toFixed(2) + "," + me.lon.toFixed(2) + (testPos ? "|test" : "") +
-      "|" + RANGES.length;
+      "|" + mode + "|" + activeSet().length;
     if (key === lastListKey) return;
     lastListKey = key;
     var list = $("rangeList");
@@ -11441,11 +11461,11 @@ try {
       return;
     }
     if (!coneList.length) {
-      var nearAll = RANGES.map(function (r) {
+      var nearAll = activeSet().map(function (r) {
         return { range: r, distMi: MR.haversineMi(me.lat, me.lon, r.lat, r.lon),
           bearing: MR.bearingDeg(me.lat, me.lon, r.lat, r.lon) };
       }).sort(function (a, b) { return a.distMi - b.distMi; });
-      var near = nearAll.filter(function (e) { return e.distMi <= MAX_MI; })
+      var near = nearAll.filter(function (e) { return e.distMi <= activeMaxMi(); })
         .slice(0, 5);
       if (near.length) {
         $("listLbl").textContent = "Nothing within 10° that way. Nearest any direction:";
@@ -11476,7 +11496,11 @@ try {
       off = " <span class='off'>" + (e.offset > 0 ? "→" : "←") +
         Math.abs(Math.round(e.offset)) + "°</span>";
     }
-    var peakTxt = e.range.peak ? "<div style='font-size:12px;color:#9aa0a6;font-weight:400;'>" +
+    var peakTxt = e.range.isPeak
+      ? "<div style='font-size:12px;color:#9aa0a6;font-weight:400;'>" +
+        (e.range.peakFt ? e.range.peakFt.toLocaleString() + " ft" : "elevation unknown") +
+        (e.range.rangeName ? " · " + escapeHtml(e.range.rangeName) : "") + "</div>"
+      : e.range.peak ? "<div style='font-size:12px;color:#9aa0a6;font-weight:400;'>" +
       escapeHtml(e.range.peak) + (e.range.peakFt ? " · " + e.range.peakFt.toLocaleString() + " ft" : "") +
       "</div>" : (e.range.peakFt ? "<div style='font-size:12px;color:#9aa0a6;font-weight:400;'>High point " +
       e.range.peakFt.toLocaleString() + " ft</div>" : "");
@@ -11797,12 +11821,17 @@ try {
       (testPos ? " from Test Loc" : " from you") +
       (r.approx ? " · position approximate" : "");
     var peakLine = "";
-    if (r.peak && r.peakFt) peakLine = "Highest peak: " + r.peak + " — " +
+    if (r.isPeak && r.peakFt) peakLine = "Elevation: " +
+      r.peakFt.toLocaleString() + " ft.\n\n";
+    else if (r.peak && r.peakFt) peakLine = "Highest peak: " + r.peak + " — " +
       r.peakFt.toLocaleString() + " ft.\n\n";
     else if (r.peak) peakLine = "Highest peak: " + r.peak + ".\n\n";
     else if (r.peakFt) peakLine = "Highest point: " + r.peakFt.toLocaleString() + " ft.\n\n";
     $("detailDesc").textContent = peakLine +
-      (r.desc || "No description available for this range.");
+      (r.desc || (r.isPeak
+        ? "Named peak from OpenStreetMap." +
+          (r.rangeName ? " Part of the " + r.rangeName + "." : "")
+        : "No description available for this range."));
     // No verified article for this range at this location =
     // no Wikipedia button (a name-only link can land on a
     // same-name range in another state).
@@ -11888,6 +11917,23 @@ try {
       calAnim = requestAnimationFrame(drawFig8);
     else calAnim = null;
   }
+  function syncModeToggle() {
+    $("modeRanges").classList.toggle("on", mode === "ranges");
+    $("modePeaks").classList.toggle("on", mode === "peaks");
+  }
+  function setMode(m) {
+    mode = m;
+    try { localStorage.setItem("mr-mode", m); } catch (e) { }
+    syncModeToggle();
+    lastListKey = "";
+    refreshList(); drawMap();
+    if (m === "peaks" && !PEAKS.length)
+      $("listLbl").textContent =
+        "No peaks downloaded yet — tap Update to download peaks around here.";
+  }
+  $("modeRanges").addEventListener("click", function () { setMode("ranges"); });
+  $("modePeaks").addEventListener("click", function () { setMode("peaks"); });
+  syncModeToggle();
   $("helpBtn").addEventListener("click", function () {
     $("helpOverlay").classList.add("show");
   });
@@ -12215,9 +12261,42 @@ try {
           try { MRAndroid.fetchGmrs(me.lat, me.lon, MAX_MI, token); }
           catch (e) { done(null); }
         });
-    Promise.all([rangesFetch, repsFetch, gmrsFetch])
+    var peakQuery = "[out:json][timeout:25];node[\"natural\"=\"peak\"]" +
+      "(around:" + Math.round(PEAK_MAX_MI * 1609.34) + "," + me.lat + "," +
+      me.lon + ");out body 600;";
+    var peaksFetch = fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "data=" + encodeURIComponent(peakQuery)
+    }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .catch(function () { return null; });
+    Promise.all([rangesFetch, repsFetch, gmrsFetch, peaksFetch])
     .then(function (both) {
-      var d = both[0], repData = both[1], gmrsData = both[2];
+      var d = both[0], repData = both[1], gmrsData = both[2], peakData = both[3];
+      var freshPeaks = [];
+      if (peakData && Array.isArray(peakData.elements)) {
+        peakData.elements.forEach(function (el) {
+          var tags = el.tags || {};
+          if (!tags.name || el.lat == null || el.lon == null) return;
+          var eleM = parseFloat(tags.ele);
+          var entry = { name: tags.name,
+            lat: Math.round(el.lat * 10000) / 10000,
+            lon: Math.round(el.lon * 10000) / 10000,
+            peakFt: isFinite(eleM) ? Math.round(eleM * 3.28084) : null,
+            isPeak: true, desc: "" };
+          var best = null, bestD = 15;
+          RANGES.forEach(function (r) {
+            var dd = MR.haversineMi(entry.lat, entry.lon, r.lat, r.lon);
+            if (dd < bestD) { bestD = dd; best = r; }
+          });
+          if (best) entry.rangeName = best.name;
+          freshPeaks.push(entry);
+        });
+        PEAKS = PEAKS.filter(function (pk) {
+          return MR.haversineMi(me.lat, me.lon, pk.lat, pk.lon) > PEAK_MAX_MI;
+        }).concat(freshPeaks);
+        safeSet("mr-downloaded-peaks", JSON.stringify(PEAKS));
+      }
       var rangesFound = d && d.results ? d.results.bindings.length : null;
       // Dedupe by name AND place: a same-name range in another
       // state is a different range, not a duplicate.
@@ -12366,7 +12445,8 @@ try {
         (Array.isArray(gmrsData)
           ? (gmrsMatched === 0 ? "none listed within " + MAX_MI + " mi"
              : freshGmrs.length + " downloaded")
-          : "couldn't download") + ")");
+          : "couldn't download") + "; peaks: " +
+        (peakData ? freshPeaks.length + " downloaded" : "couldn't download") + ")");
       var urls = tilesForArea(me.lat, me.lon, TILE_RADIUS_MI);
       var done = 0, failed = 0;
       var finish = function () {
@@ -12447,7 +12527,7 @@ try {
         "opened ranges are removed. Built-in Southwest data " +
         "stays.")) return;
     ["mr-downloaded-ranges", "mr-downloaded-repeaters", "mr-areas",
-     "mr-sel-counts"]
+     "mr-sel-counts", "mr-downloaded-peaks"]
       .forEach(function (k) {
         try { localStorage.removeItem(k); } catch (e) { }
       });
