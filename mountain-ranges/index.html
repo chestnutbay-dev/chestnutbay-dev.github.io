@@ -97,7 +97,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v23 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v24 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -122,7 +122,7 @@
 </div>
 <div id="listHead">
   <div class="lbl" id="listLbl">Ranges in the direction you're facing:</div>
-  <span><button id="areaBtn" title="Download ranges, repeaters and map around your selected location. Long-press to manage downloaded areas.">⬇ Update Data</button> <button id="calBtn">Calibrate</button></span>
+  <span><button id="areaBtn" title="Download ranges, repeaters and map around your selected location. Long-press to manage downloaded areas.">Update</button> <button id="clearBtn" title="Remove all downloaded data, saved areas, radius rings and cached map tiles">Clear</button> <button id="calBtn">Calibrate</button></span>
 </div>
 <div id="rangeList"></div>
 
@@ -166,7 +166,8 @@
   <div id="areaStatus" class="desc"></div>
   <div id="areaList" style="margin-top:14px;"></div>
   <div class="closeRow">
-    <button id="areaDownload">⬇ Update Data here</button>
+    <button id="areaDownload">Update here</button>
+    <button id="areaClear">Clear</button>
     <button id="areaClose">Close</button>
   </div>
 </div>
@@ -12374,6 +12375,25 @@ try {
     $("areaOverlay").classList.remove("show");
   });
   $("areaDownload").addEventListener("click", downloadArea);
+  // Clear cache: every downloaded range/repeater, every saved
+  // area (and its dashed radius ring), and all cached map tiles.
+  // Bundled Southwest data stays. Reload so in-memory merged
+  // lists rebuild from bundled data only.
+  function clearCache() {
+    if (!confirm("Clear all downloaded data? Ranges, repeaters, " +
+        "saved areas, radius rings and cached map tiles are " +
+        "removed. Built-in Southwest data stays.")) return;
+    ["mr-downloaded-ranges", "mr-downloaded-repeaters", "mr-areas"]
+      .forEach(function (k) {
+        try { localStorage.removeItem(k); } catch (e) { }
+      });
+    var done = function () { location.reload(); };
+    if ("caches" in window) {
+      caches.delete("mr-tiles").then(done, done);
+    } else done();
+  }
+  $("areaClear").addEventListener("click", clearCache);
+  $("clearBtn").addEventListener("click", clearCache);
 
   // Coverage hint, in plain words: far from every known range or
   // repeater -> say so and point at ⬇ Update Data, which downloads
