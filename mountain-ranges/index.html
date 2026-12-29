@@ -104,7 +104,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v28 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v29 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -11922,6 +11922,10 @@ try {
     $("modePeaks").classList.toggle("on", mode === "peaks");
   }
   function setMode(m) {
+    if (m === mode) return;
+    // Toggling Ranges->Peaks zooms in 4x, Peaks->Ranges back
+    // out 4x (Bob, Dec 28): peaks are local, ranges are not.
+    zoom = m === "peaks" ? Math.min(19, zoom + 2) : Math.max(3, zoom - 2);
     mode = m;
     try { localStorage.setItem("mr-mode", m); } catch (e) { }
     syncModeToggle();
