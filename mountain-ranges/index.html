@@ -63,6 +63,18 @@
   .mapBtns button#testLocBtn.show { display: block; }
   #attrib { position: absolute; right: 6px; bottom: 4px; font-size: 10px; color: #5f6368;
     background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 4px; }
+  /* Mileage scale bar, lower right just above the OSM copyright
+     (Bob, Dec 29). */
+  #scaleBar { position: absolute; right: 6px; bottom: 26px; z-index: 4;
+    text-align: center; pointer-events: none; }
+  #scaleBar .bar { display: flex; height: 6px;
+    border: 1.5px solid #202124; border-radius: 2px; overflow: hidden; }
+  #scaleBar .bar div { flex: 1; }
+  #scaleBar .bar .b1 { background: #202124; }
+  #scaleBar .bar .b2 { background: rgba(255,255,255,.85); }
+  #scaleBar .lbls { display: flex; justify-content: space-between;
+    font-size: 10px; font-weight: 700; color: #202124;
+    text-shadow: 0 1px 2px rgba(255,255,255,.8); }
   #listHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 14px 2px; flex-wrap: nowrap; }
   #listHead .btns { display: flex; gap: 6px; flex: 0 0 auto; }
   #listHead .lbl { font-size: 13px; color: #9aa0a6; flex: 1 1 auto; min-width: 0; }
@@ -104,7 +116,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v30 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v31 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -127,6 +139,7 @@
   <div id="modeToggle" role="group" aria-label="Ranges or peaks">
     <button id="modeRanges" class="on">Ranges</button><button id="modePeaks">Peaks</button>
   </div>
+  <div id="scaleBar"><div class="bar" id="scaleBarBar"><div class="b1"></div><div class="b2"></div></div><div class="lbls" id="scaleBarLbls"><span>0</span><span id="scaleMid">5</span><span id="scaleEnd">10 mi</span></div></div>
   <div id="attrib">© OpenStreetMap contributors</div>
   <div id="banner"></div>
 </div>
@@ -11266,6 +11279,26 @@ try {
       ctx.textAlign = "center";
       ctx.fillText("N", nx + 20 * Math.sin(na), ny - 20 * Math.cos(na) + 4);
     }
+    updateScaleBar();
+  }
+  var _scaleKey = "";
+  function updateScaleBar() {
+    var mpp = 156543.03 * Math.cos(center.lat * Math.PI / 180) /
+      Math.pow(2, zoom);
+    var nice = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+    var mi = nice[0];
+    for (var i = 0; i < nice.length; i++)
+      if (nice[i] * 1609.34 / mpp <= 110) mi = nice[i];
+    var px = Math.round(mi * 1609.34 / mpp);
+    var key = mi + "|" + px;
+    if (key === _scaleKey) return;
+    _scaleKey = key;
+    $("scaleBarBar").style.width = px + "px";
+    $("scaleBarLbls").style.width = px + "px";
+    function fmt(v) { return v === 0.5 ? "½" : v === 0.25 ? "¼" :
+      (v < 1 ? String(v).replace("0.", ".") : v); }
+    $("scaleMid").textContent = fmt(mi / 2);
+    $("scaleEnd").textContent = fmt(mi) + " mi";
   }
   var pointers = {}, downAt = null, multiTouch = false;
   mapCanvas.addEventListener("pointerdown", function (e) {
