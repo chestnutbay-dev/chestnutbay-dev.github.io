@@ -112,11 +112,21 @@
   .calSteps li { margin-bottom: 12px; }
   #calAccuracy { font-size: 19px; font-weight: 800; margin: 14px 0; }
   #fig8 { display: block; margin: 6px auto; }
+  .losPanel { margin-top:16px; }
+  .losPanel canvas { width:100%; height:190px; display:block; background:#17191c;
+    border:1px solid #3c4043; border-radius:10px; touch-action:none; }
+  .losVerdict { font-size:16px; font-weight:700; margin:8px 0 4px; }
+  .losRead { color:#9aa0a6; font-size:13px; min-height:18px; }
+  .losHeights { display:flex; gap:14px; align-items:center; margin-top:8px;
+    font-size:14px; color:#9aa0a6; flex-wrap:wrap; }
+  .losHeights button { width:34px; height:34px; border-radius:8px; font-size:18px;
+    border:1px solid #3c4043; background:#1f2124; color:#e8eaed; }
+  .losHeights b { color:#e8eaed; min-width:52px; display:inline-block; text-align:center; }
 </style>
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v31 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v33 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -159,6 +169,7 @@
   <div class="sub" id="detailSub"></div>
   <div class="desc" id="detailDesc" style="white-space:pre-wrap;"></div>
   <div id="detailReps"></div>
+  <div id="detailLos"></div>
   </div>
   <div class="closeRow" style="padding:10px 18px calc(14px + env(safe-area-inset-bottom));margin-top:0;">
     <button id="detailWiki">Wikipedia</button>
@@ -177,6 +188,7 @@
   <h2 id="repTitle">Repeaters</h2>
   <div class="sub" id="repSub"></div>
   <div id="repList" class="desc"></div>
+  <div id="repLos"></div>
   </div>
   <div class="closeRow" style="padding:10px 18px calc(14px + env(safe-area-inset-bottom));margin-top:0;">
     <button id="repClose">Close</button>
@@ -212,7 +224,7 @@ THE BUTTONS ON THE MAP
 Phone↑ / North↑ — switch the map between "front of me at the top" and "north at the top."
 + and − — zoom the map in and out.
 ◎ — put yourself back in the middle of the map.
-📡 GMRS and 📡 Ham — show or hide radio towers. A radio tower on a mountaintop repeats radio signals so people far apart can talk to each other. Red ones are for GMRS radios, purple ones are for ham radios. Tap one to see its details. You do not need a radio to use this app — turn them off if they are in the way.
+📡 GMRS and 📡 Ham — show or hide radio towers. A radio tower on a mountaintop repeats radio signals so people far apart can talk to each other. Red ones are for GMRS radios, purple ones are for ham radios. Tap one to see its details. Opening a detail view draws the ground between you and it and shows whether hills block the view (needs signal the first time). You do not need a radio to use this app — turn them off if they are in the way.
 
 THE BUTTONS UNDER THE MAP
 Update — download the mountains, radio towers and map pictures near you, so the app still works where there is no phone signal. The dashed blue circle on the map shows the saved area. Do this at home before a trip.
@@ -11750,6 +11762,8 @@ try {
         " antenna.</div>" : "");
     $("repOverlay").classList.add("show");
     $("repScroll").scrollTop = 0;
+    scheduleLos("repLos",
+      rangeName || repLocLabel(group.reps[0]), group);
     requestAnimationFrame(function () {
       drawStaticMap("repMap", { lat: group.lat, lon: group.lon,
         name: rangeName || repLocLabel(group.reps[0]), marker: "antenna",
@@ -11757,9 +11771,255 @@ try {
     });
   }
   $("repClose").addEventListener("click", function () {
-    repGroup = null;
+    repGroup = null; losCancel();
     $("repOverlay").classList.remove("show");
   });
+
+  // ---------- line of sight ----------
+  // Terrain profile from selected location (Test Loc else GPS)
+  // to selected repeater/range/peak. Elevations: Open-Meteo
+  // (free, CORS-open), cached per path in localStorage.
+  var losHeights = { near: 6, far: 30 };
+  try {
+    var lh = JSON.parse(localStorage.getItem("mr-los-heights") || "null");
+    if (lh && lh.near >= 0 && lh.far >= 0) losHeights = lh;
+  } catch (e) {}
+  var losState = null; // {containerId, name, near, far, pts, elevFt, distMi}
+  function losSaveHeights() {
+    safeSet("mr-los-heights", JSON.stringify(losHeights));
+  }
+  function losPathPoints(a, b, n) {
+    // great-circle interpolation
+    function rad(d) { return d * Math.PI / 180; }
+    var p1 = rad(a.lat), l1 = rad(a.lon), p2 = rad(b.lat), l2 = rad(b.lon);
+    var d = 2 * Math.asin(Math.sqrt(Math.pow(Math.sin((p2-p1)/2),2) +
+      Math.cos(p1)*Math.cos(p2)*Math.pow(Math.sin((l2-l1)/2),2)));
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var f = n === 1 ? 0 : i / (n - 1);
+      if (d < 1e-9) { pts.push({ lat: a.lat, lon: a.lon }); continue; }
+      var A = Math.sin((1-f)*d)/Math.sin(d), B = Math.sin(f*d)/Math.sin(d);
+      var x = A*Math.cos(p1)*Math.cos(l1) + B*Math.cos(p2)*Math.cos(l2);
+      var y = A*Math.cos(p1)*Math.sin(l1) + B*Math.cos(p2)*Math.sin(l2);
+      var z = A*Math.sin(p1) + B*Math.sin(p2);
+      pts.push({ lat: Math.atan2(z, Math.sqrt(x*x+y*y)) * 180/Math.PI,
+                 lon: Math.atan2(y, x) * 180/Math.PI });
+    }
+    return pts;
+  }
+  // Pure LOS math, exposed for tests: elevFt array, distMi total.
+  // Earth bulge with k=4/3. Returns verdict + worst obstruction.
+  function losAnalyze(elevFt, distMi, nearFt, farFt) {
+    var n = elevFt.length, Rmi = 3959 * 4/3;
+    var aTop = elevFt[0] + nearFt, bTop = elevFt[n-1] + farFt;
+    var worst = null;
+    for (var i = 1; i < n - 1; i++) {
+      var f = i / (n - 1), d1 = distMi * f, d2 = distMi - d1;
+      var bulgeFt = (d1 * d2 / (2 * Rmi)) * 5280;
+      var ground = elevFt[i] + bulgeFt;
+      var line = aTop + (bTop - aTop) * f;
+      var block = ground - line;
+      if (!worst || block > worst.blockFt)
+        worst = { i: i, f: f, distMi: d1, groundFt: elevFt[i],
+                  blockFt: block };
+    }
+    var clear = !worst || worst.blockFt <= 0;
+    // extra near height to just clear worst point
+    var needNearFt = clear ? 0 :
+      Math.ceil(worst.blockFt / (1 - worst.f));
+    return { clear: clear, worst: worst, needNearFt: needNearFt,
+             aTop: aTop, bTop: bTop };
+  }
+  MR.losAnalyze = losAnalyze;
+  MR.losPathPoints = losPathPoints;
+  function losCacheKey(near, far) {
+    return "mr-los-" + near.lat.toFixed(3) + "," + near.lon.toFixed(3) +
+      ">" + far.lat.toFixed(3) + "," + far.lon.toFixed(3);
+  }
+  function losFetchElev(pts) {
+    // Open-Meteo accepts comma lists; chunk at 100 points.
+    var chunks = [];
+    for (var i = 0; i < pts.length; i += 100)
+      chunks.push(pts.slice(i, i + 100));
+    var out = [];
+    function next(c) {
+      if (c >= chunks.length) return Promise.resolve(out);
+      var ch = chunks[c];
+      var url = "https://api.open-meteo.com/v1/elevation?latitude=" +
+        ch.map(function(p){return p.lat.toFixed(5);}).join(",") +
+        "&longitude=" +
+        ch.map(function(p){return p.lon.toFixed(5);}).join(",");
+      return fetch(url).then(function(r) {
+        if (!r.ok) throw new Error("elev " + r.status);
+        return r.json();
+      }).then(function(d) {
+        if (!d || !d.elevation || d.elevation.length !== ch.length)
+          throw new Error("elev data");
+        out = out.concat(d.elevation);
+        return next(c + 1);
+      });
+    }
+    return next(0);
+  }
+  function losRender() {
+    if (!losState) return;
+    var el = $(losState.containerId);
+    if (!el) return;
+    var st = losState;
+    var res = losAnalyze(st.elevFt, st.distMi,
+      losHeights.near, losHeights.far);
+    st.res = res;
+    var verdict = res.clear
+      ? "<span style='color:#2e9e4f;'>Clear line of sight</span> — " +
+        st.distMi.toFixed(st.distMi < 10 ? 1 : 0) + " mi"
+      : "<span style='color:#e53935;'>Blocked</span> — high ground " +
+        res.worst.distMi.toFixed(res.worst.distMi < 10 ? 1 : 0) +
+        " mi out (" + Math.round(res.worst.groundFt).toLocaleString() +
+        " ft) cuts the line by " + Math.ceil(res.worst.blockFt) +
+        " ft. You would need to be about " + res.needNearFt +
+        " ft higher to clear it.";
+    el.innerHTML =
+      "<div class='losPanel'><b>Line of sight to " +
+      escapeHtml(st.name) + "</b>" +
+      (testPos ? " <span style='color:#f9a825;'>(from Test Loc)</span>" : "") +
+      "<canvas id='" + st.containerId + "Canvas'></canvas>" +
+      "<div class='losVerdict'>" + verdict + "</div>" +
+      "<div class='losRead' id='" + st.containerId + "Read'>" +
+      "Tap the plot to read ground height and distance.</div>" +
+      "<div class='losHeights'><span>You <button data-los='near-'>−</button>" +
+      "<b>" + losHeights.near + " ft</b><button data-los='near+'>+</button></span>" +
+      "<span>Far end <button data-los='far-'>−</button>" +
+      "<b>" + losHeights.far + " ft</b><button data-los='far+'>+</button></span></div>" +
+      "<div class='losRead'>Ground only — buildings and trees not counted." +
+      (st.cached ? " Saved profile (offline)." : "") + "</div></div>";
+    el.querySelectorAll("[data-los]").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        var k = btn.getAttribute("data-los");
+        var step = k.indexOf("far") === 0 ? 10 : 5;
+        if (k === "near+") losHeights.near = Math.min(500, losHeights.near + step);
+        if (k === "near-") losHeights.near = Math.max(0, losHeights.near - step);
+        if (k === "far+") losHeights.far = Math.min(1000, losHeights.far + step);
+        if (k === "far-") losHeights.far = Math.max(0, losHeights.far - step);
+        losSaveHeights(); losRender();
+      });
+    });
+    losDraw(null);
+    var cv = $(st.containerId + "Canvas");
+    function readAt(ev) {
+      var rect = cv.getBoundingClientRect();
+      var x = (ev.touches ? ev.touches[0].clientX : ev.clientX) - rect.left;
+      var f = Math.max(0, Math.min(1, (x - 8) / (rect.width - 16)));
+      var i = Math.round(f * (st.elevFt.length - 1));
+      var read = $(st.containerId + "Read");
+      if (read) read.textContent =
+        (st.distMi * i / (st.elevFt.length - 1)).toFixed(1) +
+        " mi out · ground " +
+        Math.round(st.elevFt[i]).toLocaleString() + " ft";
+      losDraw(i);
+    }
+    cv.addEventListener("pointerdown", readAt);
+    cv.addEventListener("pointermove", function(ev) {
+      if (ev.buttons) readAt(ev);
+    });
+  }
+  function losDraw(markI) {
+    var st = losState, cv = $(st.containerId + "Canvas");
+    if (!cv) return;
+    var dpr = window.devicePixelRatio || 1;
+    var w = cv.clientWidth || 320, h = 190;
+    cv.width = w * dpr; cv.height = h * dpr;
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var n = st.elevFt.length, Rmi = 3959 * 4/3;
+    var prof = st.elevFt.map(function(e, i) {
+      var f = i / (n - 1), d1 = st.distMi * f;
+      return e + (d1 * (st.distMi - d1) / (2 * Rmi)) * 5280;
+    });
+    var lo = Math.min.apply(null, prof), hi = Math.max.apply(null,
+      prof.concat([st.res.aTop, st.res.bTop]));
+    var pad = Math.max(50, (hi - lo) * 0.12); lo -= pad; hi += pad;
+    function X(i) { return 8 + (w - 16) * i / (n - 1); }
+    function Y(ft) { return 8 + (h - 34) * (1 - (ft - lo) / (hi - lo)); }
+    ctx.beginPath(); ctx.moveTo(X(0), Y(prof[0]));
+    for (var i = 1; i < n; i++) ctx.lineTo(X(i), Y(prof[i]));
+    ctx.lineTo(X(n-1), h - 18); ctx.lineTo(X(0), h - 18);
+    ctx.closePath(); ctx.fillStyle = "#8d6e63"; ctx.fill();
+    ctx.strokeStyle = st.res.clear ? "#2e9e4f" : "#e53935";
+    ctx.lineWidth = 2.5; ctx.setLineDash([6,4]);
+    ctx.beginPath();
+    ctx.moveTo(X(0), Y(st.res.aTop));
+    ctx.lineTo(X(n-1), Y(st.res.bTop)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#1565c0";
+    ctx.beginPath(); ctx.arc(X(0), Y(st.res.aTop), 5, 0, 7); ctx.fill();
+    ctx.fillStyle = "#ba68c8";
+    ctx.beginPath(); ctx.arc(X(n-1), Y(st.res.bTop), 5, 0, 7); ctx.fill();
+    if (markI != null) {
+      ctx.strokeStyle = "#fdd663"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(X(markI), 6);
+      ctx.lineTo(X(markI), h - 18); ctx.stroke();
+    }
+    ctx.fillStyle = "#9aa0a6"; ctx.font = "12px system-ui";
+    ctx.textAlign = "left"; ctx.fillText("You", 8, h - 4);
+    ctx.textAlign = "right";
+    ctx.fillText(st.distMi.toFixed(st.distMi < 10 ? 1 : 0) + " mi", w - 8, h - 4);
+  }
+  // Auto line of sight (Bob, Dec 30): opening a repeater or
+  // range/peak detail generates the profile, no button.
+  // Debounced; stale responses ignored if selection changed.
+  var losToken = 0, losTimer = null;
+  function losCancel() {
+    losToken++;
+    if (losTimer) { clearTimeout(losTimer); losTimer = null; }
+  }
+  function scheduleLos(containerId, name, far) {
+    var my = ++losToken;
+    if (losTimer) clearTimeout(losTimer);
+    var el = $(containerId);
+    if (el) el.innerHTML = "<div class='losPanel'><b>Line of sight to " +
+      escapeHtml(name) + "</b><div class='losRead'>" +
+      "Getting ground heights\u2026</div></div>";
+    losTimer = setTimeout(function () {
+      losTimer = null;
+      if (my === losToken) openLos(containerId, name, far, my);
+    }, 350);
+  }
+  function openLos(containerId, name, far, token) {
+    var near = myPos();
+    var el = $(containerId);
+    if (!el) return;
+    var key = losCacheKey(near, far);
+    var cached = null;
+    try { cached = JSON.parse(localStorage.getItem(key) || "null"); }
+    catch (e) {}
+    function show(elevM, wasCached) {
+      if (token !== losToken) return; // selection changed
+      losState = { containerId: containerId, name: name,
+        near: near, far: far, cached: wasCached,
+        elevFt: elevM.map(function(m){ return m * 3.28084; }),
+        distMi: MR.haversineMi(near.lat, near.lon, far.lat, far.lon) };
+      losRender();
+    }
+    if (cached && cached.length) { show(cached, true); return; }
+    var pts = losPathPoints(near, far, 101);
+    losFetchElev(pts).then(function(elevM) {
+      safeSet(key, JSON.stringify(elevM));
+      show(elevM, false);
+    }).catch(function() {
+      if (token !== losToken) return;
+      el.innerHTML = "<div class='losPanel'><b>Line of sight to " +
+        escapeHtml(name) + "</b><div class='losRead'>No signal, and no " +
+        "saved profile for this path yet. The profile is saved " +
+        "after the first check.</div>" +
+        "<button data-los-retry='1' style='margin-top:10px;padding:10px 18px;" +
+        "border-radius:10px;border:1px solid #3c4043;background:#2a2d31;" +
+        "color:#e8eaed;font-size:15px;'>Try again</button></div>";
+      var rb = el.querySelector("[data-los-retry]");
+      if (rb) rb.addEventListener("click", function () {
+        scheduleLos(containerId, name, far);
+      });
+    });
+  }
 
   // ---------- detail ----------
 
@@ -11923,10 +12183,12 @@ try {
       }).catch(function () {});
     }
     $("detailOverlay").classList.add("show");
+    scheduleLos("detailLos", r.name, r);
     requestAnimationFrame(function () { drawDetailMap(r); });
     drawMap();
   }
   $("detailClose").addEventListener("click", function () {
+    losCancel();
     $("detailOverlay").classList.remove("show");
     refreshList(); drawMap(); // show the new blue count
   });
