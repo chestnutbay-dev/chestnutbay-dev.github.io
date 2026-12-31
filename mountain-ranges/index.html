@@ -80,6 +80,15 @@
   #listHead .lbl { font-size: 13px; color: #9aa0a6; flex: 1 1 auto; min-width: 0; }
   #areaBtn, #clearBtn, #calBtn, #helpBtn { padding: 8px 10px; white-space: nowrap; border-radius: 9px; border: 1px solid #3c4043;
     background: #1f2124; color: #e8eaed; font-size: 14px; font-weight: 700; }
+  /* Tiered Clear (Bob, Dec 30): Clear swaps the button row for
+     Selections / Radio data / Map data / ✕. */
+  #clearSel, #clearRadio, #clearMap, #clearCancel {
+    padding: 10px 8px; white-space: nowrap; border-radius: 9px;
+    background: #1f2124; color: #e8eaed; font-size: 14px; font-weight: 700; }
+  #clearSel { border: 1px solid #8ab4f8; }
+  #clearRadio { border: 1px solid #ffb74d; }
+  #clearMap { border: 1px solid #e57373; }
+  #clearCancel { border: 1px solid #3c4043; }
   #rangeList { flex: 0 1 18%; min-height: 64px; overflow-y: auto; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); touch-action: pan-y; }
   .rangeRow { display: flex; justify-content: space-between; align-items: center; gap: 10px;
     padding: 8px 2px; border-bottom: 1px solid #2a2c2f; }
@@ -126,7 +135,7 @@
 </head>
 <body>
 <header>
-  <div class="title">Mountain Ranges <span class="ver">v33 Beta</span></div>
+  <div class="title">Mountain Ranges <span class="ver">v34 Beta</span></div>
   <div class="status" id="status">starting…</div>
 </header>
 <div id="compassWrap">
@@ -156,6 +165,7 @@
 <div id="listHead">
   <div class="lbl" id="listLbl"></div>
   <span class="btns"><button id="areaBtn" title="Download ranges, repeaters and map around your selected location. Long-press to manage downloaded areas.">Update</button><button id="clearBtn" title="Remove all downloaded data, saved areas, radius rings and cached map tiles">Clear</button><button id="calBtn">Calibrate</button><button id="helpBtn" aria-label="Help">?</button></span>
+  <span class="btns" id="clearBtns" style="display:none;"><button id="clearSel">Selections</button><button id="clearRadio">Radio data</button><button id="clearMap">Map data</button><button id="clearCancel" aria-label="Cancel clear">✕</button></span>
 </div>
 <div id="rangeList"></div>
 
@@ -228,7 +238,7 @@ Phone↑ / North↑ — switch the map between "front of me at the top" and "nor
 
 THE BUTTONS UNDER THE MAP
 Update — download the mountains, radio towers and map pictures near you, so the app still works where there is no phone signal. The dashed blue circle on the map shows the saved area. Do this at home before a trip.
-Clear — erase everything you downloaded, and the blue opened ranges. The mountains built into the app stay.
+Clear — tap it and three choices appear. Selections erases just the blue opened ranges and their saved names. Radio data also erases downloaded radio towers. Map data erases everything you downloaded. The mountains built into the app always stay.
 Calibrate — fix the compass. If the map points the wrong way, tap this and wave the phone in a slow figure-8, away from the car.
 ? — this help page.
 
@@ -12878,27 +12888,68 @@ try {
     $("areaOverlay").classList.remove("show");
   });
   $("areaDownload").addEventListener("click", downloadArea);
-  // Clear cache: every downloaded range/repeater, every saved
-  // area (and its dashed radius ring), and all cached map tiles.
-  // Bundled Southwest data stays. Reload so in-memory merged
-  // lists rebuild from bundled data only.
-  function clearCache() {
-    if (!confirm("Clear all downloaded data? Ranges, repeaters, " +
-        "saved areas, radius rings, cached map tiles and blue " +
-        "opened ranges are removed. Built-in Southwest data " +
-        "stays.")) return;
-    ["mr-downloaded-ranges", "mr-downloaded-repeaters", "mr-areas",
-     "mr-sel-counts", "mr-downloaded-peaks"]
-      .forEach(function (k) {
-        try { localStorage.removeItem(k); } catch (e) { }
-      });
+  // Tiered Clear (Bob, Dec 30): Clear swaps the button row for
+  // three levels; each level clears the ones below it.
+  //   Selections — blue opened ranges/peaks + saved names only
+  //   Radio data — + downloaded repeaters and ham scores
+  //   Map data   — + downloaded ranges/peaks, saved areas/rings,
+  //                cached map tiles (everything downloaded)
+  // Bundled data always stays. Reload rebuilds merged lists.
+  var clearTimer = null;
+  function showClearBtns(on) {
+    document.querySelector("#listHead .btns").style.display =
+      on ? "none" : "";
+    $("clearBtns").style.display = on ? "" : "none";
+    clearTimeout(clearTimer);
+    if (on) clearTimer = setTimeout(function () {
+      showClearBtns(false);
+    }, 10000);
+  }
+  function clearLevel(level) {
+    var msgs = {
+      sel: "Clear selections? Blue opened ranges/peaks and " +
+        "their saved names are removed. Downloaded data stays.",
+      radio: "Clear radio data? Downloaded repeaters, ham " +
+        "scores and selections are removed. Downloaded ranges, " +
+        "peaks and map tiles stay.",
+      map: "Clear map data? Everything downloaded is removed: " +
+        "ranges, peaks, repeaters, ham scores, saved areas, " +
+        "radius rings, cached map tiles and selections. " +
+        "Built-in data stays."
+    };
+    if (!confirm(msgs[level])) { showClearBtns(false); return; }
+    var keys = ["mr-sel-counts"];
+    if (level !== "sel")
+      keys.push("mr-downloaded-repeaters", "mr-rep-scores");
+    if (level === "map")
+      keys.push("mr-downloaded-ranges", "mr-downloaded-peaks",
+        "mr-areas");
+    keys.forEach(function (k) {
+      try { localStorage.removeItem(k); } catch (e) { }
+    });
     var done = function () { location.reload(); };
-    if ("caches" in window) {
+    if (level === "map" && "caches" in window) {
       caches.delete("mr-tiles").then(done, done);
     } else done();
   }
-  $("areaClear").addEventListener("click", clearCache);
-  $("clearBtn").addEventListener("click", clearCache);
+  $("clearBtn").addEventListener("click", function () {
+    showClearBtns(true);
+  });
+  $("clearCancel").addEventListener("click", function () {
+    showClearBtns(false);
+  });
+  $("clearSel").addEventListener("click", function () {
+    clearLevel("sel");
+  });
+  $("clearRadio").addEventListener("click", function () {
+    clearLevel("radio");
+  });
+  $("clearMap").addEventListener("click", function () {
+    clearLevel("map");
+  });
+  $("areaClear").addEventListener("click", function () {
+    clearLevel("map");
+  });
 
   // Coverage hint, in plain words: far from every known range or
   // repeater -> say so and point at ⬇ Update Data, which downloads
